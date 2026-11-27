@@ -376,7 +376,7 @@ async function openPopup(
     '-b',
     'rounded',
     '-S',
-    'fg=colour111',
+    'fg=blue',
     '-T',
     ' git-map ',
     command,

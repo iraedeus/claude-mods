@@ -31,17 +31,19 @@ export function tmux(args: string[]): string | null {
   }
 }
 
+// Terminal colours (30–37, 90–97): the terminal's own theme paints them,
+// as it paints everything else in it. A 256-colour code would be fixed.
 const COLORS: Record<string, string> = {
-  suggestion: '38;5;111',
-  success: '38;5;114',
-  warning: '38;5;179',
-  merged: '38;5;176',
-  ide: '38;5;80',
-  claude: '38;5;209',
-  planMode: '38;5;73',
-  autoAccept: '38;5;141',
-  error: '38;5;203',
-  inactive: '38;5;245',
+  suggestion: '34',
+  success: '32',
+  warning: '33',
+  merged: '35',
+  ide: '36',
+  claude: '91',
+  planMode: '94',
+  autoAccept: '95',
+  error: '31',
+  inactive: '90',
 }
 
 export function sgr(line: Line): string {
@@ -118,7 +120,7 @@ export function openPopup(pane: string, cwd: string, select?: string): void {
     '-b',
     'rounded',
     '-S',
-    'fg=colour111',
+    'fg=blue',
     '-T',
     ' git-map ',
     nodeCommand('gitmap.ts', args),

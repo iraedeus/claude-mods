@@ -67,9 +67,9 @@ function place(): void {
     '-c',
     cwd,
     '-S',
-    'fg=colour111',
+    'fg=blue',
     '-R',
-    'fg=colour60',
+    'fg=brightblack',
     nodeCommand('minimap.ts', ['--pane', pane, '--cwd', cwd]),
   ])
   if (id === null || id === '') return
