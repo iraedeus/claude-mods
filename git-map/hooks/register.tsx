@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { GitMapMode, GitMapView, GitMapWorkspaceSize } from '../types'
+import type { GitMapMode, GitMapView } from '../types'
 import { nearestVisible } from './graph'
 import type { Snapshot, Zoom } from './graph'
 import {
@@ -15,7 +15,7 @@ import {
   signaturePaths,
 } from './load'
 import type { Run } from './load'
-import { badgeOf, buildFrame, inTerminalColors, labelFor, terminalColor } from './view'
+import { buildFrame, labelFor, terminalColor } from './view'
 import type { Details, Frame, Model } from './view'
 
 const PANE = 'git-map'
@@ -47,11 +47,6 @@ let lastSignature = ''
 let modelCache: { snap: Snapshot; zoom: Zoom; model: Model } | null = null
 let lastFrame: Frame | null = null
 const details = new Map<string, Details | 'loading' | 'error'>()
-// The workspace window: its size, and whether the workspace mod took the
-// last publish (then the graph polls as it does while the pane is up).
-const WINDOW_ID = 'git-map'
-let wsSize: GitMapWorkspaceSize = { columns: 60, rows: 16 }
-let hasWorkspace = false
 
 type $T = EngineInterface
 
@@ -64,33 +59,6 @@ function runner($: $T): Run {
 
 async function bump($: $T) {
   await update($, rev, n => (n ?? 0) + 1)
-  if (hasWorkspace) void publishWindow($).catch(() => undefined)
-}
-
-/** Publishes the graph to the workspace mod, if it is there. */
-async function publishWindow($: $T, depth = 0): Promise<void> {
-  const frame = await frameFor($, wsSize.columns, wsSize.rows, true)
-  let answer: { size: GitMapWorkspaceSize | null }
-  try {
-    answer = await $.workspace.publish({
-      id: WINDOW_ID,
-      title: 'git-map',
-      lines: inTerminalColors(frame.lines),
-      ...(snap === null ? {} : { badge: inTerminalColors([badgeOf(snap)])[0] ?? [] }),
-      keys: WINDOW_KEYS,
-      order: 10,
-      weight: 2,
-    })
-  } catch {
-    hasWorkspace = false
-    return
-  }
-  hasWorkspace = true
-  const size = answer.size
-  if (size !== null && (size.columns !== wsSize.columns || size.rows !== wsSize.rows)) {
-    wsSize = size
-    if (depth === 0) await publishWindow($, 1)
-  }
 }
 
 function modelOf(s: Snapshot, zoom: Zoom): Model {
@@ -196,7 +164,7 @@ async function ensureDetails($: $T, hash: string): Promise<void> {
   await bump($)
 }
 
-async function frameFor($: $T, columns: number, rows: number, isBare = false): Promise<Frame> {
+async function frameFor($: $T, columns: number, rows: number): Promise<Frame> {
   await read($, rev)
   const v = await read($, view)
   const s = snap
@@ -219,7 +187,6 @@ async function frameFor($: $T, columns: number, rows: number, isBare = false): P
     rows,
     logLimit: LOG_LIMIT,
     footer: 'none',
-    isBare,
   })
   lastFrame = frame
   return frame
@@ -231,7 +198,7 @@ async function isPaneUp($: $T): Promise<boolean> {
 
 async function close($: $T): Promise<void> {
   await update($, mode, () => 'closed' as GitMapMode)
-  if (!hasWorkspace) stopPolling()
+  stopPolling()
   if (await isPaneUp($)) await $.ui.close({ id: PANE })
 }
 
@@ -479,15 +446,6 @@ const PANE_KEYS: { hotkey: string; label: string; action: string }[] = [
   { hotkey: 'r', label: 'refresh', action: 'refresh' },
 ]
 
-/**
- * The pane's keys in the workspace window, the most used first (the first
- * that fit show in the box's border); `h` and `close` are the workspace's.
- */
-const WINDOW_KEYS = ['j', 'k', 'o', 'b', 'i', 'z', 'g', 'd', 'u', 'p', 't', 'r'].flatMap(hotkey => {
-  const k = PANE_KEYS.find(p => p.hotkey === hotkey)
-  return k === undefined ? [] : [{ key: k.hotkey, label: k.label }]
-})
-
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -496,13 +454,7 @@ export const register: Register = on => {
       argumentHint: '[mini]',
     })
     void (async () => {
-      // With the workspace mod the graph is its window; else the mini-map.
-      await load($)
-      await publishWindow($)
-      if (hasWorkspace) {
-        startPolling($)
-        return
-      }
+      // With a tmux workspace git-map is its block; else the mini-map.
       const host = await popupHost($)
       if (host !== null && (await isMiniOn($)) && (await workspaceCli($)) === null) await showMini($, host)
     })().catch(() => undefined)
@@ -557,7 +509,7 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.id === PANE && (await read($, mode)) === 'pane') {
       await update($, mode, () => 'closed' as GitMapMode)
-      if (!hasWorkspace) stopPolling()
+      stopPolling()
     }
     return result
   })
@@ -581,31 +533,6 @@ export const register: Register = on => {
       }
     } catch {
       // The graph catches up at the next poll.
-    }
-    return result
-  }).catch(($, e, next) => next(e))
-
-  // The workspace mod tells its windows their size and their keys by writing
-  // its own values; the window answers without holding the write up.
-  on('state.set', { plugin: 'workspace', key: 'sizes' }, async ($, e, next) => {
-    const result = await next(e)
-    const size = e.value?.[WINDOW_ID]
-    if (size !== undefined && (size.columns !== wsSize.columns || size.rows !== wsSize.rows)) {
-      wsSize = size
-      void publishWindow($).catch(() => undefined)
-    }
-    return result
-  }).catch(($, e, next) => next(e))
-
-  on('state.set', { plugin: 'workspace', key: 'press' }, async ($, e, next) => {
-    const result = await next(e)
-    const press = e.value
-    const key = press?.window === WINDOW_ID ? PANE_KEYS.find(k => k.hotkey === press.key) : undefined
-    if (key !== undefined && WINDOW_KEYS.some(k => k.key === key.hotkey)) {
-      void (async () => {
-        await act($, key.action)
-        await publishWindow($)
-      })().catch(() => undefined)
     }
     return result
   }).catch(($, e, next) => next(e))

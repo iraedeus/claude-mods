@@ -44,8 +44,6 @@ export type FrameInput = {
   rows: number
   logLimit: number
   footer: 'keys' | 'none'
-  /** No header and no blank row under it: the workspace's border names the branch. */
-  isBare?: boolean
 }
 
 export type Frame = {
@@ -86,11 +84,6 @@ const TERMINAL: Record<string, string> = {
 
 export function terminalColor(c: string | undefined): string | undefined {
   return c === undefined ? undefined : (TERMINAL[c] ?? c)
-}
-
-/** The lines with every color a terminal color, for drawing in Claude Code. */
-export function inTerminalColors(lines: readonly Line[]): Line[] {
-  return lines.map(line => line.map(s => (s.c === undefined ? s : { ...s, c: terminalColor(s.c) ?? s.c })))
 }
 
 export const HELP: [string, string][] = [
@@ -291,18 +284,6 @@ function commitLine(
   return fit([...graph, ...body, ...badges], input.columns)
 }
 
-/** The branch, its distance from upstream and a dirty mark, for the workspace's bar. */
-export function badgeOf(s: Snapshot): Line {
-  const branch = s.head.branch
-  const name = branch ?? (s.head.hash === null ? 'no commits' : s.head.hash.slice(0, 7))
-  const badge: Line = [{ t: name, c: 'claude' }]
-  const ref = branch === null ? undefined : s.refs.find(r => r.kind === 'local' && r.name === branch)
-  if (ref !== undefined && ref.ahead > 0) badge.push({ t: ` ↑${ref.ahead}`, c: 'success' })
-  if (ref !== undefined && ref.behind > 0) badge.push({ t: ` ↓${ref.behind}`, c: 'warning' })
-  if (isDirty(s.status)) badge.push({ t: ' *', c: 'warning' })
-  return badge
-}
-
 function header(input: FrameInput): Line {
   const s = input.snap
   const left: Line = [
@@ -376,18 +357,15 @@ export function buildFrame(input: FrameInput): Frame {
     hashes.push(hash)
   }
 
-  const headerRows = input.isBare === true ? 0 : 2
-  if (headerRows > 0) {
-    push(header(input))
-    push([])
-  }
+  push(header(input))
+  push([])
 
   const footerRows = input.footer === 'keys' ? 2 : 0
   const node = model.nodes[input.selected]
   const selHash = node?.hash ?? null
   const details = input.isDetailsOpen && selHash !== null ? detailLines(input, selHash) : []
   const detailRows = input.isDetailsOpen ? Math.max(details.length, DETAILS_ROWS) : 0
-  const graphRows = Math.max(3, rows - headerRows - footerRows - detailRows)
+  const graphRows = Math.max(3, rows - 2 - footerRows - detailRows)
 
   if (input.isHelpOpen) {
     const help = helpLines(columns).slice(0, graphRows)
