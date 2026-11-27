@@ -124,3 +124,36 @@ test('the float beside the prompt stays empty: the map is a pane', async ($, on)
   expect(await beside.find({ type: 'Client' })).toBeUndefined()
   await beside.unmount()
 })
+
+test('with a tmux workspace bound, a git command tells it and no mini-map opens', async ($, on) => {
+  const runs: string[][] = []
+  const shell = (argv: readonly string[]): string => {
+    const script = argv[2] ?? ''
+    if (script.includes('@ws-cli')) return '/ws/cli\n'
+    if (script.includes('TMUX_PANE')) return '/tmp/tmux-1000/default,1,0\n%7\n/usr/bin/node\n/dev/pts/3\n'
+    return ''
+  }
+  on('process.run', (_, e) => {
+    runs.push([...e.argv])
+    const stdout = e.argv[0] === 'sh' ? shell(e.argv) : answer(e.argv)
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('command.register', () => ({ value: { command: 'gitmap' } }))
+  on('session.cwd', () => ({ value: '/work/demo' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }))
+  on('ui.panes', () => ({ value: [] }))
+  on('store.get', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  // session.start decides on the mini-map in the background: wait for it to ask about tmux.
+  for (let i = 0; i < 100 && !runs.some(argv => (argv[2] ?? '').includes('TMUX_PANE')); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
+
+  expect(runs).toContainEqual(['sh', '/ws/cli', 'event', 'git', '--main', '%7'])
+  expect(runs.some(argv => argv.some(a => a.endsWith('minimap.ts')))).toBe(false)
+})

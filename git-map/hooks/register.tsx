@@ -419,6 +419,17 @@ async function hideMini($: $T, host: { pane: string; node: string }): Promise<vo
   await runTui($, host, 'minimap.ts', ['--kill', '--pane', host.pane])
 }
 
+/**
+ * The tmux-workspace command when a workspace is bound on Claude Code's tmux
+ * server (its `bind` sets @ws-cli), else null: then git-map is one of its
+ * blocks and opens no mini-map of its own.
+ */
+async function workspaceCli($: $T): Promise<string | null> {
+  const res = await $.process.run(['sh', '-c', '[ -n "$TMUX" ] && tmux show-options -gqv @ws-cli || true'])
+  const cli = res.stdout.trim()
+  return cli === '' ? null : cli
+}
+
 /** Tells the mini-map to reload now (it also polls on its own). */
 async function pokeMini($: $T): Promise<void> {
   await $.process.run([
@@ -493,7 +504,7 @@ export const register: Register = on => {
         return
       }
       const host = await popupHost($)
-      if (host !== null && (await isMiniOn($))) await showMini($, host)
+      if (host !== null && (await isMiniOn($)) && (await workspaceCli($)) === null) await showMini($, host)
     })().catch(() => undefined)
     if ((await read($, mode)) === 'pane') {
       if (await isPaneUp($)) {
@@ -557,7 +568,12 @@ export const register: Register = on => {
     const result = await next(e)
     const isGit = e.tool === 'Bash' && /(^|[\s;&|(`])git(\s|$)/.test(e.command)
     try {
-      if (isGit) await pokeMini($)
+      if (isGit) {
+        await pokeMini($)
+        const cli = await workspaceCli($)
+        const host = cli === null ? null : await popupHost($)
+        if (cli !== null && host !== null) await $.process.run(['sh', cli, 'event', 'git', '--main', host.pane], { timeoutMs: 15000 })
+      }
       if (poller === null) return result
       if (isGit) await load($)
       else if (['Bash', 'Edit', 'Write', 'NotebookEdit'].includes(String(e.tool))) {
