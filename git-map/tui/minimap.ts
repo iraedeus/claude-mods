@@ -174,6 +174,8 @@ setInterval(() => {
   // move to the new corner (place() ends this pane).
   const size = windowSize(pane)
   if (size === null) process.exit(0)
+  // A tmux workspace was bound after the map opened: git-map is its block now.
+  if ((tmux(['show-options', '-gqv', '@ws-cli']) ?? '').trim() !== '') process.exit(0)
   if (startSize !== null && (size[0] !== startSize[0] || size[1] !== startSize[1])) {
     place()
     return
