@@ -5,6 +5,8 @@
 //   minimap.ts --spawn --pane <claude pane> --cwd <dir>   place it (or move it)
 //   minimap.ts --kill  --pane <claude pane>               remove it
 //   minimap.ts --pane <claude pane> --cwd <dir>           the pane's own program
+//   minimap.ts --block --pane <claude pane> --cwd <dir>   a tmux-workspace block:
+//                                                         it stays where it is put
 
 import type { Snapshot } from '../hooks/graph'
 import { buildModel, loadSnapshot, loadStatus, sameStatus } from '../hooks/load'
@@ -21,6 +23,7 @@ const POLL_MS = 1500
 
 const pane = arg('pane') ?? process.env.TMUX_PANE ?? ''
 const cwd = arg('cwd') ?? process.cwd()
+const isBlock = process.argv.includes('--block')
 
 function minimapsOf(target: string): string[] {
   const list = tmux(['list-panes', '-t', target, '-F', `#{pane_id} #{${TAG}}`]) ?? ''
@@ -93,7 +96,7 @@ let message = 'Loading…'
 let signature = ''
 let scroll = 0
 let frame: Frame | null = null
-const startSize = windowSize(pane)
+const startSize = isBlock ? null : windowSize(pane)
 
 function draw(): void {
   const columns = process.stdout.columns ?? WIDTH
@@ -175,7 +178,7 @@ setInterval(() => {
   const size = windowSize(pane)
   if (size === null) process.exit(0)
   // A tmux workspace was bound after the map opened: git-map is its block now.
-  if ((tmux(['show-options', '-gqv', '@ws-cli']) ?? '').trim() !== '') process.exit(0)
+  if (!isBlock && (tmux(['show-options', '-gqv', '@ws-cli']) ?? '').trim() !== '') process.exit(0)
   if (startSize !== null && (size[0] !== startSize[0] || size[1] !== startSize[1])) {
     place()
     return
