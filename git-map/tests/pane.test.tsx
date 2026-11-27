@@ -52,6 +52,9 @@ function answer(argv: readonly string[]): string {
 
 type Hook = Parameters<TestBody>[1]
 
+// The test environment has timers; the mod's types (no DOM, no Node) do not name them.
+declare const setTimeout: (fn: (value?: unknown) => void, ms: number) => unknown
+
 function engine(on: Hook, fills: string[]) {
   on('command.register', () => ({ value: { command: 'gitmap' } }))
   on('session.cwd', () => ({ value: '/work/demo' }))
