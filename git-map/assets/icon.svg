@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- git-map: the mod's own graph, HEAD on the main lane, a branch that forked below it -->
+  <rect width="1024" height="1024" rx="224" fill="#1f2133"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="44">
+    <path d="M400 250 V 850" stroke="#87afff"/>
+    <path d="M624 360 V 616 Q 624 744 496 744 H 400" stroke="#87d787"/>
+  </g>
+  <g stroke-width="24">
+    <circle cx="624" cy="360" r="52" fill="#1f2133" stroke="#87d787"/>
+    <circle cx="624" cy="560" r="52" fill="#1f2133" stroke="#87d787"/>
+    <circle cx="400" cy="500" r="52" fill="#1f2133" stroke="#87afff"/>
+    <circle cx="400" cy="744" r="52" fill="#1f2133" stroke="#87afff"/>
+  </g>
+  <circle cx="400" cy="250" r="66" fill="#ff875f"/>
+</svg>

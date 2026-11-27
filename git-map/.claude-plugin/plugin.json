@@ -1,0 +1,23 @@
+{
+  "name": "git-map",
+  "version": "0.2.2",
+  "description": "Local git graph for Claude Code: a floating window and a mini-map over the session (in tmux), or a pane",
+  "author": {
+    "name": "iraedeus",
+    "url": "https://github.com/iraedeus"
+  },
+  "homepage": "https://github.com/iraedeus/claude-git-map",
+  "repository": "https://github.com/iraedeus/claude-git-map",
+  "license": "MIT",
+  "keywords": [
+    "git",
+    "graph",
+    "branches",
+    "tmux",
+    "mod"
+  ],
+  "types": "./types/index.d.ts",
+  "network": {
+    "hosts": []
+  }
+}

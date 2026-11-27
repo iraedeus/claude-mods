@@ -1,0 +1,126 @@
+import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+const BESIDE = {
+  plugin: 'git-map',
+  component: 'BesidePrompt',
+  requestId: 'beside',
+  props: { maxColumns: 20, floatRows: 40, floatColumns: 160, isWorking: false, view: {} },
+} as const
+
+const PANE = {
+  plugin: 'git-map',
+  component: 'Pane',
+  requestId: 'git-map',
+  props: {
+    title: 'git-map',
+    isFocused: true,
+    bodyColumns: 80,
+    placement: 'inline',
+    scroll: { offset: 0, bodyRows: 24 },
+    view: {},
+  },
+} as const
+
+const GIT: Record<string, string> = {
+  'rev-parse --path-format=absolute': '/work/demo\n/work/demo/.git\n/work/demo/.git\n',
+  'rev-parse -q': 'E\n',
+  'symbolic-ref -q': 'feat-1\n',
+  'for-each-ref': [
+    'E\trefs/heads/feat-1\t[ahead 2]',
+    'C\trefs/heads/feat-2\t',
+    'A\trefs/heads/main\t',
+    'A\trefs/remotes/origin/main\t',
+  ].join('\n'),
+  'status': ' M README.md\n',
+  'log': [
+    'E\tD\tAdd pair evaluation',
+    'D\tB\tComponent table',
+    'C\tB\tSklearn partitioner',
+    'B\tA\tWire initializers',
+    'A\t\tInitial commit',
+  ].join('\n'),
+  'show -s': 'E\x1fAda\x1f2026-11-27 17:00\x1f2 hours ago\x1fAdd pair evaluation\x1f\n',
+  'show --shortstat': ' 1 file changed, 3 insertions(+)\n',
+}
+
+function answer(argv: readonly string[]): string {
+  const line = argv.slice(1).filter(a => a !== '--no-optional-locks').join(' ')
+  const key = Object.keys(GIT).find(k => line.startsWith(k))
+  return key === undefined ? '' : (GIT[key] ?? '')
+}
+
+type Hook = Parameters<TestBody>[1]
+
+function engine(on: Hook, fills: string[]) {
+  on('command.register', () => ({ value: { command: 'gitmap' } }))
+  on('session.cwd', () => ({ value: '/work/demo' }))
+  on('process.run', (_, e) => ({
+    value: {
+      exitCode: 0,
+      stdout: answer(e.argv),
+      stderr: '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }))
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.fill', (_, e) => {
+    fills.push(e.text)
+    return { isFilled: true }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+}
+
+function gitmap(isFullscreen: boolean) {
+  return {
+    command: 'gitmap',
+    args: '',
+    origin: { kind: 'composer' as const },
+    presentation: { isFullscreen, columns: 160 },
+  }
+}
+
+test('/gitmap opens the map in a pane and answers its keys', async ($, on) => {
+  const fills: string[] = []
+  engine(on, fills)
+  await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  await $.command.run(gitmap(true))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Add pair evaluation.*\[feat-1\]\* ↑2/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Sklearn partitioner.*\[feat-2\]/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Initial commit.*\[main\]$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /├─╯/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /~1/ })).toBeDefined()
+
+  await ui.press({ key: 'key-j' })
+  await ui.press({ key: 'key-k' })
+  await ui.press({ key: 'key-b' })
+  expect(fills).toEqual(['feat-1 '])
+
+  await ui.press({ key: 'key-o' })
+  expect(await ui.find({ type: 'Text', text: /1 file  \+3 −0/ })).toBeDefined()
+
+  await ui.press({ key: 'key-z' })
+  expect(await ui.find({ type: 'Text', text: /branches only/ })).toBeDefined()
+
+  await ui.press({ key: 'key-h' })
+  expect(await ui.find({ type: 'Text', text: /back to HEAD/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the float beside the prompt stays empty: the map is a pane', async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  await $.command.run(gitmap(true))
+
+  const beside = await $.ui.mount({ ...BESIDE, surface: 'terminal' })
+  expect(await beside.find({ type: 'Client' })).toBeUndefined()
+  await beside.unmount()
+})

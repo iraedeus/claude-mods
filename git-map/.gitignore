@@ -1,0 +1,9 @@
+# design sketches kept locally
+1.jpg
+pos-*.png
+# written by the engine
+.claude-plugin/types/
+node_modules/
+*.log
+# debug output of an old build
+.float-debug.json
