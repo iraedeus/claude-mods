@@ -10,8 +10,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-/** tmux-workspace's command: TMUX_WORKSPACE_CLI, else a copy beside this one. */
-const CLI = process.env.TMUX_WORKSPACE_CLI || join(ROOT, '..', 'tmux-workspace', 'cli', 'tmux-workspace')
+/** tmux-workspace's command: TMUX_WORKSPACE_CLI, else a copy beside this repository. */
+const CLI = process.env.TMUX_WORKSPACE_CLI || join(ROOT, '..', '..', 'tmux-workspace', 'tmux-workspace', 'cli', 'tmux-workspace')
 const SOCKET = `agents-status-test-${process.pid}`
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agents-status-')))
 /** A repository of its own for codex, so a worktree made from the list lands beside it, in the test's folder. */
@@ -35,6 +35,7 @@ async function until(what: string, ok: () => boolean): Promise<void> {
 }
 
 before(() => {
+  if (!existsSync(CLI)) throw new Error(`no tmux-workspace at ${CLI}: set TMUX_WORKSPACE_CLI to its cli/tmux-workspace`)
   mkdirSync(proj)
   const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { env })
   execFileSync('git', ['init', '-q', '-b', 'main', proj])

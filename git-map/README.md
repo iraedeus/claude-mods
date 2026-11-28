@@ -18,18 +18,18 @@ The floating window and the mini-map are drawn by tmux over Claude Code, so Clau
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin marketplace add iraedeus/tmux-workspace
+/plugin marketplace add iraedeus/claude-mods
 /plugin install git-map@claude-mods
 ```
 
 Pick a scope (user scope makes it available in every project). From a shell:
 
 ```
-claude plugin marketplace add iraedeus/tmux-workspace
+claude plugin marketplace add iraedeus/claude-mods
 claude plugin install git-map@claude-mods
 ```
 
-In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `iraedeus/tmux-workspace`, then **Add plugin**.
+In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `iraedeus/claude-mods`, then **Add plugin**.
 
 ### Requirements
 
@@ -43,7 +43,7 @@ Save this tmux configuration, which hides tmux (no status bar) and passes mouse,
 
 ```sh
 mkdir -p ~/.config/claude-git-map
-curl -fsSL https://raw.githubusercontent.com/iraedeus/tmux-workspace/main/git-map/tui/tmux.conf \
+curl -fsSL https://raw.githubusercontent.com/iraedeus/claude-mods/main/git-map/tui/tmux.conf \
   -o ~/.config/claude-git-map/tmux.conf
 ```
 
@@ -108,7 +108,7 @@ The graph shows local branches and `origin/*`. A badge's `↑2↓1` is how far t
 
 ## With tmux-workspace
 
-git-map is also a [tmux-workspace](../tmux-workspace/README.md) plugin: `workspace.toml` brings the `git-map` block (the window in a strip, the mini-map while it floats, key `g`). When a workspace is bound on Claude Code's tmux server, the mod adds the plugin to it at the start of each session (`tmux-workspace plugin add`, from the folder Claude Code keeps it in) and opens no mini-map of its own. Without Claude Code: `tmux-workspace plugin add <this folder>`.
+git-map is also a [tmux-workspace](https://github.com/iraedeus/tmux-workspace/blob/main/tmux-workspace/README.md) plugin: `workspace.toml` brings the `git-map` block (the window in a strip, the mini-map while it floats, key `g`). When a workspace is bound on Claude Code's tmux server, the mod adds the plugin to it at the start of each session (`tmux-workspace plugin add`, from the folder Claude Code keeps it in) and opens no mini-map of its own. Without Claude Code: `tmux-workspace plugin add <this folder>`.
 
 ## What it runs
 

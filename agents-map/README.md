@@ -1,6 +1,6 @@
 # agents-map
 
-A [tmux-workspace](../tmux-workspace/README.md) block: the works planned in the
+A [tmux-workspace](https://github.com/iraedeus/tmux-workspace/blob/main/tmux-workspace/README.md) block: the works planned in the
 repository's `.agents`, as the `stage-pipeline` skills keep them. The general
 plan's stages, a level a row, and the subtasks of one stage, layer by layer.
 ✓ done, ● in progress, ◌ ready (all it depends on is done), ○ waiting, ✗
@@ -9,7 +9,7 @@ only where no other path already gives it.
 
 ## Install
 
-In Claude Code, with the `claude-mods` marketplace added:
+In Claude Code, with the `claude-mods` marketplace added (`/plugin marketplace add iraedeus/claude-mods`):
 
 ```
 /plugin install agents-map@claude-mods

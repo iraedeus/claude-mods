@@ -1,6 +1,6 @@
 # agents-status
 
-A [tmux-workspace](../tmux-workspace/README.md) plugin: the agents on the tmux
+A [tmux-workspace](https://github.com/iraedeus/tmux-workspace/blob/main/tmux-workspace/README.md) plugin: the agents on the tmux
 server and how each stands, without taking room on the screen.
 
 - **In the border.** Each agent's pane says, at the right of its top border,
@@ -17,7 +17,7 @@ server and how each stands, without taking room on the screen.
 
 ## Install
 
-In Claude Code, with the `claude-mods` marketplace added:
+In Claude Code, with the `claude-mods` marketplace added (`/plugin marketplace add iraedeus/claude-mods`):
 
 ```
 /plugin install agents-status@claude-mods

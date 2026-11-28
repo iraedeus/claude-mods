@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "description": "A tmux-workspace plugin: the agents on the tmux server, a word in each agent's border and a list to go to one",
   "author": { "name": "iraedeus", "url": "https://github.com/iraedeus" },
-  "homepage": "https://github.com/iraedeus/tmux-workspace/tree/main/agents-status",
-  "repository": "https://github.com/iraedeus/tmux-workspace",
+  "homepage": "https://github.com/iraedeus/claude-mods/tree/main/agents-status",
+  "repository": "https://github.com/iraedeus/claude-mods",
   "license": "MIT",
   "keywords": ["tmux", "workspace", "agents", "mod"],
   "network": { "hosts": [] }

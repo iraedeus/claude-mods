@@ -1,0 +1,69 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  TMUX_VERSION: '3.8'
+  # The tmux-workspace the plugins are tested against: one place to change.
+  TMUX_WORKSPACE_REF: iraedeus/alpha-preparation
+
+jobs:
+  plugins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tmux-workspace ${{ env.TMUX_WORKSPACE_REF }}
+        uses: actions/checkout@v4
+        with:
+          repository: iraedeus/tmux-workspace
+          ref: ${{ env.TMUX_WORKSPACE_REF }}
+          path: .tmux-workspace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # The build needs these, and the cached binary links against them.
+      - name: tmux's libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libncurses-dev bison pkg-config build-essential
+
+      # Floating and modal panes need tmux 3.8, newer than the runner's own.
+      - name: Restore tmux ${{ env.TMUX_VERSION }}
+        id: tmux-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/tmux
+          key: tmux-${{ env.TMUX_VERSION }}-${{ runner.os }}
+
+      - name: Build tmux ${{ env.TMUX_VERSION }}
+        if: steps.tmux-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/tmux-$TMUX_VERSION.tar.gz" | tar xz
+          cd "tmux-$TMUX_VERSION"
+          ./configure --prefix="$HOME/.local/tmux"
+          make -j"$(nproc)"
+          make install
+
+      - name: Put tmux on PATH
+        run: echo "$HOME/.local/tmux/bin" >> "$GITHUB_PATH"
+
+      - run: tmux -V
+
+      - name: agents-map's block, against a real tmux
+        working-directory: agents-map
+        env:
+          TERM: xterm-256color
+        run: npm test
+
+      - name: agents-status, with tmux-workspace on a real tmux
+        working-directory: agents-status
+        env:
+          TERM: xterm-256color
+          TMUX_WORKSPACE_CLI: ${{ github.workspace }}/.tmux-workspace/tmux-workspace/cli/tmux-workspace
+        run: npm test

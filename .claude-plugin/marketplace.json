@@ -1,0 +1,13 @@
+{
+  "name": "claude-mods",
+  "description": "iraedeus's plugins for tmux-workspace and Claude Code: examples of what to build on the workspace",
+  "owner": {
+    "name": "iraedeus",
+    "url": "https://github.com/iraedeus"
+  },
+  "plugins": [
+    { "name": "git-map", "source": "./git-map" },
+    { "name": "agents-map", "source": "./agents-map" },
+    { "name": "agents-status", "source": "./agents-status" }
+  ]
+}
