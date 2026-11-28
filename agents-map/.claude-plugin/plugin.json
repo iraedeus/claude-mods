@@ -1,0 +1,11 @@
+{
+  "name": "agents-map",
+  "version": "0.1.0",
+  "description": "A tmux-workspace block: the works the stage-pipeline skills plan in .agents, their stages and subtasks with their states",
+  "author": { "name": "iraedeus", "url": "https://github.com/iraedeus" },
+  "homepage": "https://github.com/iraedeus/tmux-workspace/tree/main/agents-map",
+  "repository": "https://github.com/iraedeus/tmux-workspace",
+  "license": "MIT",
+  "keywords": ["tmux", "workspace", "plans", "agents", "mod"],
+  "network": { "hosts": [] }
+}

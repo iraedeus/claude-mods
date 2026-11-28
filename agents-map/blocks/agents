@@ -1,0 +1,4 @@
+#!/bin/sh
+# agents-map as a tmux-workspace block: the works planned in .agents, their stages and subtasks.
+here=$(dirname "$(readlink -f "$0")")
+exec node --experimental-strip-types --no-warnings "$here/../src/block.ts" "$@"

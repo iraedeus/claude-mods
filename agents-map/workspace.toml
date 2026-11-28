@@ -1,0 +1,23 @@
+# agents-map as a tmux-workspace plugin (tmux-workspace/docs/plugins.md): the
+# works the stage-pipeline skills plan in .agents, their stages and the
+# subtasks of one stage. f in the block floats or docks it, w picks the work.
+# Its Claude Code mod adds it to the workspace when a session starts and
+# hands over {work}; without Claude Code: `tmux-workspace plugin add <this folder>`.
+
+[plugin]
+name = "agents-map"
+version = "0.1.0"
+description = "The works planned in .agents: stages and subtasks with their states"
+api = 1
+
+[[block]]
+name = "agents-map"
+cmd = "{root}/blocks/agents --cwd {cwd} --pane {main}"
+float_cmd = "{root}/blocks/agents --cwd {cwd} --pane {main} --float"   # floating: both graphs across
+key = "a"
+order = 40
+place = "left"         # a strip of its own: the stages and the subtasks of one stage
+size = 46              # columns
+anchor = "centre"      # floating: in the middle
+width = 72
+height = 12
