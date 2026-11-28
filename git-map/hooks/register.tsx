@@ -493,6 +493,9 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
+    // /clear (/new) and /resume end the conversation, not Claude Code, and no
+    // session.start follows: the mini-map and the polling stay.
+    if (e.reason === 'clear' || e.reason === 'resume') return next(e)
     stopPolling()
     try {
       const host = await popupHost($)
