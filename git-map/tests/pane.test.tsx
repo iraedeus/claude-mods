@@ -157,6 +157,6 @@ test('with a tmux workspace bound, a git command tells it and no mini-map opens'
   await new Promise(resolve => setTimeout(resolve, 50))
   await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
 
-  expect(runs).toContainEqual(['sh', '/ws/cli', 'event', 'git', '--main', '%7'])
+  expect(runs).toContainEqual(['sh', '/ws/cli', 'event', 'git.change', '--main', '%7'])
   expect(runs.some(argv => argv.some(a => a.endsWith('minimap.ts')))).toBe(false)
 })

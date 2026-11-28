@@ -524,7 +524,7 @@ export const register: Register = on => {
         await pokeMini($)
         const cli = await workspaceCli($)
         const host = cli === null ? null : await popupHost($)
-        if (cli !== null && host !== null) await $.process.run(['sh', cli, 'event', 'git', '--main', host.pane], { timeoutMs: 15000 })
+        if (cli !== null && host !== null) await $.process.run(['sh', cli, 'event', 'git.change', '--main', host.pane], { timeoutMs: 15000 })
       }
       if (poller === null) return result
       if (isGit) await load($)
