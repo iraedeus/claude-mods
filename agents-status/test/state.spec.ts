@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { badgeFor, waited } from '../src/badge.ts'
+import { badgeFor, fit, waited } from '../src/badge.ts'
 import { agentsFrom, parseRecords } from '../src/state.ts'
 import type { Agent } from '../src/state.ts'
 
@@ -72,4 +72,10 @@ test('how long an agent has waited, in a word', () => {
   assert.equal(waited(at(0), at(30)), 'now')
   assert.equal(waited(at(0), at(150)), '2m')
   assert.equal(waited(at(0), at(7300)), '2h')
+})
+
+test('fit cuts a line at its visible width: colour codes take no column', () => {
+  const line = ` \x1b[33m●\x1b[0m claude  shop (chore/gitignore)       waits for you  now`
+  assert.equal(fit(line, 80), line)
+  assert.equal(fit(line, 6), ` \x1b[33m●\x1b[0m cla`)
 })

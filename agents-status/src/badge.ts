@@ -39,3 +39,20 @@ export function waited(since: number, now: number): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h`
   return `${Math.floor(s / 86400)}d`
 }
+
+/** `line` cut to `columns` visible cells: its colour codes kept, and taking none. */
+export function fit(line: string, columns: number): string {
+  let out = ''
+  let seen = 0
+  for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
+    if (part.startsWith('\x1b[')) {
+      out += part
+      continue
+    }
+    const room = columns - seen
+    if (room <= 0) continue
+    out += part.slice(0, room)
+    seen += Math.min(part.length, room)
+  }
+  return out
+}

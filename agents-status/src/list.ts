@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process'
 import { basename } from 'node:path'
 
-import { MARK, shortName, waited } from './badge.ts'
+import { fit, MARK, shortName, waited } from './badge.ts'
 import { agentsNow, tmux } from './server.ts'
 import type { Agent } from './state.ts'
 
@@ -65,7 +65,7 @@ function draw(): void {
           const where = `${basename(a.cwd)}${branches.get(a.cwd) ? ` (${branches.get(a.cwd)})` : ''}`
           const since = a.state === 'here' ? '' : waited(a.since, now)
           const text = ` \x1b[${COLOUR[a.state]}m${MARK[a.state]}\x1b[0m ${shortName(a.agent).padEnd(7)} ${where.padEnd(28).slice(0, 28)} ${WORD[a.state].padEnd(13)} ${since}`
-          return i === at ? `\x1b[1;4m${text.slice(0, columns)}\x1b[0m` : text.slice(0, columns)
+          return i === at ? `\x1b[1;4m${fit(text, columns)}\x1b[0m` : fit(text, columns)
         })
   lines.push('')
   if (said !== '') lines.push(` \x1b[33m${said.slice(0, columns - 2)}\x1b[0m`)
