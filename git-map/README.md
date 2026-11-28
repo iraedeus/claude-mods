@@ -18,16 +18,18 @@ The floating window and the mini-map are drawn by tmux over Claude Code, so Clau
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install git-map --marketplace iraedeus/claude-git-map
+/plugin marketplace add iraedeus/tmux-workspace
+/plugin install git-map@claude-mods
 ```
 
-Answer `y` to add the marketplace, then pick a scope (user scope makes it available in every project). From a shell:
+Pick a scope (user scope makes it available in every project). From a shell:
 
 ```
-claude plugin install git-map --marketplace iraedeus/claude-git-map
+claude plugin marketplace add iraedeus/tmux-workspace
+claude plugin install git-map@claude-mods
 ```
 
-In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `iraedeus/claude-git-map`, then **Add plugin**.
+In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `iraedeus/tmux-workspace`, then **Add plugin**.
 
 ### Requirements
 
@@ -41,7 +43,7 @@ Save this tmux configuration, which hides tmux (no status bar) and passes mouse,
 
 ```sh
 mkdir -p ~/.config/claude-git-map
-curl -fsSL https://raw.githubusercontent.com/iraedeus/claude-git-map/main/tui/tmux.conf \
+curl -fsSL https://raw.githubusercontent.com/iraedeus/tmux-workspace/main/git-map/tui/tmux.conf \
   -o ~/.config/claude-git-map/tmux.conf
 ```
 
