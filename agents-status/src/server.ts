@@ -3,8 +3,6 @@
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 
 import { agentsFrom, parseRecords } from './state.ts'
 import type { Agent } from './state.ts'
@@ -17,12 +15,18 @@ export function tmux(args: string[]): string {
   }
 }
 
-/** The server's events file, where tmux-workspace keeps it: named after the socket. */
+/**
+ * The server's events file, as the workspace bound on it says (`watch
+ * --path`, plugin API 1); '' with no workspace bound there.
+ */
 export function streamPath(env: NodeJS.ProcessEnv = process.env): string {
-  const socket = tmux(['display-message', '-p', '#{socket_path}']).trim()
-  const name = socket.replace(/^\/+/, '').replace(/[^A-Za-z0-9_-]+/g, '_')
-  const state = join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'tmux-workspace')
-  return join(state, 'events', `${name}.jsonl`)
+  const cli = tmux(['show-options', '-g', '-v', '-q', '@ws-cli']).trim()
+  if (cli === '') return ''
+  try {
+    return execFileSync(cli, ['watch', '--path'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return ''
+  }
 }
 
 function read(path: string): string {
@@ -48,6 +52,7 @@ export function agentPanes(): Place[] {
 /** The agents on the server now: the stream (its older part first) read against the marked panes. */
 export function agentsNow(env: NodeJS.ProcessEnv = process.env): Agent[] {
   const path = streamPath(env)
+  if (path === '') return []
   const records = parseRecords(`${read(`${path}.1`)}\n${read(path)}`)
   return agentsFrom(
     records,

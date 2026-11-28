@@ -10,7 +10,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const CLI = join(ROOT, '..', 'tmux-workspace', 'cli', 'tmux-workspace')
+/** tmux-workspace's command: TMUX_WORKSPACE_CLI, else a copy beside this one. */
+const CLI = process.env.TMUX_WORKSPACE_CLI || join(ROOT, '..', 'tmux-workspace', 'cli', 'tmux-workspace')
 const SOCKET = `agents-status-test-${process.pid}`
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agents-status-')))
 /** A repository of its own for codex, so a worktree made from the list lands beside it, in the test's folder. */
