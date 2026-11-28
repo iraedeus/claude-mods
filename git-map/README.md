@@ -104,12 +104,17 @@ Keys in the big window:
 
 The graph shows local branches and `origin/*`. A badge's `↑2↓1` is how far the branch is ahead of / behind its upstream, and `*` after `HEAD`'s branch means uncommitted changes (counted as `+staged ~modified ?untracked` in the header). Both views reload right after git commands Claude runs and notice your own commits within a couple of seconds.
 
+## With tmux-workspace
+
+git-map is also a [tmux-workspace](../tmux-workspace/README.md) plugin: `workspace.toml` brings the `git-map` block (the window in a strip, the mini-map while it floats, key `g`). When a workspace is bound on Claude Code's tmux server, the mod adds the plugin to it at the start of each session (`tmux-workspace plugin add`, from the folder Claude Code keeps it in) and opens no mini-map of its own. Without Claude Code: `tmux-workspace plugin add <this folder>`.
+
 ## What it runs
 
 A mod runs inside Claude Code with your permissions and is not sandboxed, so here is everything this one does. The source is plain, readable TypeScript in `hooks/` and `tui/`.
 
 - **git, read-only, in the session's folder:** `rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `show`, and `status` with `--no-optional-locks` so it never rewrites the index. While a view is open it also checks the modification times of a few files under `.git` every 1.5 seconds to notice your own commits.
 - **tmux, only when Claude Code runs inside tmux:** `display-popup` opens the big window; `new-pane` places the mini-map as a floating pane when a session starts (unless turned off with `/gitmap mini`), `set-option -p` tags it and `kill-pane` removes it when the session ends or the window is resized; `list-clients`, `list-panes`, `display-message` and `select-pane` find panes and hand the keyboard back to Claude Code. `send-keys` types `r` into the mini-map's own pane right after Claude runs a git command (so it reloads), and types the hash or branch name you picked with `i` / `b` into Claude Code's prompt.
+- **tmux-workspace, only when a workspace is bound on that tmux server** (it sets `@ws-cli`): `tmux-workspace plugin add <git-map's folder>` when a session starts, which records the folder in tmux-workspace's registry (`~/.local/state/tmux-workspace/plugins.json`), and `tmux-workspace event git.change` after Claude runs git.
 - **node:** runs the two TUI programs, `tui/gitmap.ts` (the big window) and `tui/minimap.ts` (the mini-map).
 - **Inside Claude Code:** registers the `/gitmap` command, opens a pane outside tmux, puts the picked hash or branch into the prompt box there, and keeps whether the mini-map is on in the mod's own storage.
 - **Network:** none. The mod sends nothing anywhere and reads no credentials.
