@@ -1,0 +1,6 @@
+#!/bin/sh
+# git-map's mini-map as a tmux-workspace block: branches and hashes around HEAD,
+# no subjects, for a small floating window. A click opens the big window.
+here=$(dirname "$(readlink -f "$0")")
+tui="$here/../tui"
+exec node --experimental-strip-types --no-warnings --import "$tui/loader.mjs" "$tui/minimap.ts" --block "$@"

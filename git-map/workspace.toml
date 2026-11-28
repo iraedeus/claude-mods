@@ -1,0 +1,21 @@
+# git-map as a tmux-workspace plugin (tmux-workspace/docs/plugins.md): the
+# commit graph in a strip, the mini-map while it floats. git-map's Claude Code
+# mod adds it to the workspace when a session starts; without Claude Code:
+# `tmux-workspace plugin add <this folder>`.
+
+[plugin]
+name = "git-map"
+version = "0.3.0"
+description = "The local git graph: the window in a strip, the mini-map floating"
+api = 1
+
+[[block]]
+name = "git-map"
+cmd = "{root}/blocks/gitmap --cwd {cwd} --pane {main}"
+float_cmd = "{root}/blocks/gitmap-mini --cwd {cwd} --pane {main}"   # floating: branches and hashes only
+key = "g"
+order = 10
+place = "right"
+size = "35%"           # the strip's width
+width = 48             # the floating box
+height = 12

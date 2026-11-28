@@ -1,6 +1,6 @@
 {
   "name": "git-map",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Local git graph for Claude Code: a floating window and a mini-map over the session (in tmux), or a pane",
   "author": {
     "name": "iraedeus",
