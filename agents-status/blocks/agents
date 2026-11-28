@@ -1,0 +1,4 @@
+#!/bin/sh
+# agents-status's block: every agent on the tmux server; enter goes to it.
+here=$(dirname "$(readlink -f "$0")")
+exec node --experimental-strip-types --no-warnings "$here/../src/list.ts" "$@"

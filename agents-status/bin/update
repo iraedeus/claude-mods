@@ -1,0 +1,4 @@
+#!/bin/sh
+# agents-status's hook: after an event, each agent's pane gets its badge.
+here=$(dirname "$(readlink -f "$0")")
+exec node --experimental-strip-types --no-warnings "$here/../src/update.ts" "$@"

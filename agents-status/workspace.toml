@@ -1,0 +1,25 @@
+# agents-status as a tmux-workspace plugin (tmux-workspace/docs/plugins.md):
+# the agents on the tmux server, how each stands. Each agent's pane says in
+# its border which other agents work (◐) or wait for you (●); `j` lists them
+# all, and enter goes to one. Its Claude Code mod adds it to the workspace
+# when a session starts; without Claude Code:
+# `tmux-workspace plugin add <this folder>`.
+
+[plugin]
+name = "agents-status"
+version = "0.1.0"
+description = "The agents on the tmux server: a word in each agent's border, and a list to go to one"
+api = 1
+
+[[hook]]
+on = ["attach", "detach", "turn.start", "turn.end", "agent.ask"]
+cmd = "{root}/bin/update"
+
+[[block]]
+name = "agents"
+title = "агенты"
+cmd = "{root}/blocks/agents"
+key = "j"
+place = "modal"        # over everything; it closes once you pick an agent
+width = 64
+height = 12
