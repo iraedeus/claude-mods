@@ -8,7 +8,7 @@ on:
 env:
   TMUX_VERSION: '3.8'
   # The tmux-workspace the plugins are tested against: one place to change.
-  TMUX_WORKSPACE_REF: iraedeus/alpha-preparation
+  TMUX_WORKSPACE_REF: v0.6.0-alpha
 
 jobs:
   plugins:
