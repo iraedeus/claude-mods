@@ -17,7 +17,7 @@ cmd = "{root}/bin/update"
 
 [[block]]
 name = "agents"
-title = "агенты"
+title = "agents"
 cmd = "{root}/blocks/agents"
 key = "j"
 place = "modal"        # over everything; it closes once you pick an agent

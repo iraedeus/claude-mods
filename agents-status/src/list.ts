@@ -13,7 +13,7 @@ import { MARK, shortName, waited } from './badge.ts'
 import { agentsNow, tmux } from './server.ts'
 import type { Agent } from './state.ts'
 
-const WORD = { here: 'тут', working: 'работает', waiting: 'ждёт вас' } as const
+const WORD = { here: 'here', working: 'working', waiting: 'waits for you' } as const
 const COLOUR = { here: '0', working: '34', waiting: '33' } as const
 
 /** The branch of a folder's repository, or ''. */
@@ -60,16 +60,16 @@ function draw(): void {
   const now = Date.now()
   const lines =
     agents.length === 0
-      ? [' \x1b[2mНет агентов на этом сервере.\x1b[0m']
+      ? [' \x1b[2mNo agents on this server.\x1b[0m']
       : agents.map((a, i) => {
           const where = `${basename(a.cwd)}${branches.get(a.cwd) ? ` (${branches.get(a.cwd)})` : ''}`
           const since = a.state === 'here' ? '' : waited(a.since, now)
-          const text = ` \x1b[${COLOUR[a.state]}m${MARK[a.state]}\x1b[0m ${shortName(a.agent).padEnd(7)} ${where.padEnd(28).slice(0, 28)} ${WORD[a.state].padEnd(9)} ${since}`
+          const text = ` \x1b[${COLOUR[a.state]}m${MARK[a.state]}\x1b[0m ${shortName(a.agent).padEnd(7)} ${where.padEnd(28).slice(0, 28)} ${WORD[a.state].padEnd(13)} ${since}`
           return i === at ? `\x1b[1;4m${text.slice(0, columns)}\x1b[0m` : text.slice(0, columns)
         })
   lines.push('')
   if (said !== '') lines.push(` \x1b[33m${said.slice(0, columns - 2)}\x1b[0m`)
-  lines.push(asking === undefined ? ' \x1b[2m⏎ перейти  ↑↓ выбор  n новый агент в worktree  q закрыть\x1b[0m' : ` ветка: ${asking}▏  \x1b[2m⏎ запустить  esc отмена\x1b[0m`)
+  lines.push(asking === undefined ? ' \x1b[2m⏎ go to  ↑↓ choose  n new agent in a worktree  q close\x1b[0m' : ` branch: ${asking}▏  \x1b[2m⏎ start  esc cancel\x1b[0m`)
   process.stdout.write(`\x1b[H${lines.map(l => `${l}\x1b[K`).join('\r\n')}\x1b[J`)
 }
 
@@ -82,7 +82,7 @@ function spawnOn(branch: string): boolean {
   const target = agents[at]
   const cli = tmux(['show-options', '-g', '-v', '-q', '@ws-cli']).trim()
   if (target === undefined || cli === '') {
-    said = cli === '' ? 'нет workspace на этом сервере' : 'нет агента'
+    said = cli === '' ? 'no workspace on this server' : 'no agent'
     return false
   }
   try {

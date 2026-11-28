@@ -89,7 +89,7 @@ test('the list shows each agent, how it stands and where', async () => {
     screen = t('capture-pane', '-p', '-t', pane)
     return screen.includes('codex') && screen.includes('claude')
   })
-  assert.match(screen, /● codex +proj \(main\) .*ждёт вас/)
+  assert.match(screen, /● codex +proj \(main\) .*waits for you/)
   assert.match(screen, /○ claude/)
   // The one waiting for you comes first.
   assert.ok(screen.indexOf('codex') < screen.indexOf('claude'), screen)
@@ -110,7 +110,7 @@ test('n in the list asks for a branch and starts the picked agent there, in a wo
   // The two waiting come first, the longest waiting at the top: codex, then true.
   t('send-keys', '-t', pane, 'j')
   t('send-keys', '-t', pane, 'n')
-  await until('asks', () => t('capture-pane', '-p', '-t', pane).includes('ветка:'))
+  await until('asks', () => t('capture-pane', '-p', '-t', pane).includes('branch:'))
   t('send-keys', '-t', pane, '-l', 'feat-n')
   t('send-keys', '-t', pane, 'Enter')
   await until('worktree made', () => existsSync(join(dir, 'proj.feat-n', 'a.txt')))
