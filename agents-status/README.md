@@ -11,8 +11,9 @@ server and how each stands, without taking room on the screen.
 - **The list.** `j` (`Alt+Shift+J`, or `prefix W` then `j`) opens every agent
   on the server over everything: how it stands, its project and branch, and
   how long it has waited. The one that waits longest comes first. `↑↓` pick,
-  `⏎` goes to it (its session, window and pane) and closes the list, `q` or
-  `Esc` closes it.
+  `⏎` goes to it (its session, window and pane) and closes the list, `n` asks
+  for a branch and starts the picked agent on it in a worktree of its own
+  (`tmux-workspace spawn`), `q` or `Esc` closes it.
 
 ## Install
 
@@ -49,7 +50,8 @@ shows in the border.
 
 - **tmux:** `display-message` and `list-panes` to find the server and the
   agents' panes, `set-option -p` for `@ws-badge`; from the list,
-  `switch-client`, `select-window` and `select-pane` to go to an agent.
+  `switch-client`, `select-window` and `select-pane` to go to an agent;
+  `tmux-workspace spawn <branch> --pane <agent>` for `n`.
 - **git, read-only:** `symbolic-ref` in each agent's folder, for its branch.
 - **The Claude Code mod:** `tmux-workspace plugin add <its folder>` when a
   session starts, only when a workspace is bound on that tmux server

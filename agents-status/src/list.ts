@@ -1,6 +1,7 @@
 // The agents block: every agent on the tmux server, how it stands and since
 // when; ↑↓ pick, enter goes to it (its session, window and pane) and closes
-// the list, q or Esc closes it.
+// the list, n asks for a branch and starts the picked agent in a worktree of
+// it (tmux-workspace spawn), q or Esc closes it.
 //
 //   list.ts            the list, in its pane (a modal block)
 //   list.ts --jump %N  go to pane %N, from the client of this pane
@@ -39,6 +40,10 @@ if (jumpTo >= 0) {
 
 let agents: Agent[] = []
 let at = 0
+/** The branch being typed after n, while it is. */
+let asking: string | undefined
+/** What went wrong last, said under the list. */
+let said = ''
 const branches = new Map<string, string>()
 
 function load(): void {
@@ -62,7 +67,9 @@ function draw(): void {
           const text = ` \x1b[${COLOUR[a.state]}m${MARK[a.state]}\x1b[0m ${shortName(a.agent).padEnd(7)} ${where.padEnd(28).slice(0, 28)} ${WORD[a.state].padEnd(9)} ${since}`
           return i === at ? `\x1b[1;4m${text.slice(0, columns)}\x1b[0m` : text.slice(0, columns)
         })
-  lines.push('', ' \x1b[2m⏎ перейти  ↑↓ выбор  q закрыть\x1b[0m')
+  lines.push('')
+  if (said !== '') lines.push(` \x1b[33m${said.slice(0, columns - 2)}\x1b[0m`)
+  lines.push(asking === undefined ? ' \x1b[2m⏎ перейти  ↑↓ выбор  n новый агент в worktree  q закрыть\x1b[0m' : ` ветка: ${asking}▏  \x1b[2m⏎ запустить  esc отмена\x1b[0m`)
   process.stdout.write(`\x1b[H${lines.map(l => `${l}\x1b[K`).join('\r\n')}\x1b[J`)
 }
 
@@ -70,9 +77,40 @@ process.stdout.write('\x1b[?1049h\x1b[?25l')
 process.on('exit', () => process.stdout.write('\x1b[?25h\x1b[?1049l'))
 process.stdin.setRawMode?.(true)
 process.stdin.setEncoding('utf8')
+/** Starts the picked agent on `branch` in a worktree of its own, through the workspace's command. */
+function spawnOn(branch: string): boolean {
+  const target = agents[at]
+  const cli = tmux(['show-options', '-g', '-v', '-q', '@ws-cli']).trim()
+  if (target === undefined || cli === '') {
+    said = cli === '' ? 'нет workspace на этом сервере' : 'нет агента'
+    return false
+  }
+  try {
+    execFileSync(cli, ['spawn', branch, '--pane', target.pane], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    return true
+  } catch (err) {
+    said = String((err as { stderr?: unknown }).stderr ?? err).trim().replace(/^tmux-workspace: /, '')
+    return false
+  }
+}
+
+function onAsking(key: string): void {
+  if (key === '\x1b' || key === '\x03') asking = undefined
+  else if (key === '\r') {
+    const branch = (asking ?? '').trim()
+    asking = undefined
+    if (branch !== '' && spawnOn(branch)) process.exit(0)
+  } else if (key === '\x7f' || key === '\b') asking = (asking ?? '').slice(0, -1)
+  else if (!key.startsWith('\x1b')) asking = `${asking ?? ''}${key.replace(/[\x00-\x1f]/g, '')}`
+  draw()
+}
+
 process.stdin.on('data', (key: string) => {
+  if (asking !== undefined) return onAsking(key)
   if (key === 'q' || key === '\x1b' || key === '\x03') process.exit(0)
-  if (key === '\x1b[A' || key === 'k') at = Math.max(0, at - 1)
+  said = ''
+  if (key === 'n' && agents.length > 0) asking = ''
+  else if (key === '\x1b[A' || key === 'k') at = Math.max(0, at - 1)
   else if (key === '\x1b[B' || key === 'j') at = Math.min(agents.length - 1, at + 1)
   else if (key === '\r') {
     const target = agents[at]

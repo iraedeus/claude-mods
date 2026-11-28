@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, '..', 'tmux-workspace', 'cli', 'tmux-workspace')
 const SOCKET = `agents-status-test-${process.pid}`
-const dir = mkdtempSync(join(tmpdir(), 'agents-status-'))
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agents-status-')))
+/** A repository of its own for codex, so a worktree made from the list lands beside it, in the test's folder. */
+const proj = join(dir, 'proj')
 const env = { ...process.env, XDG_STATE_HOME: join(dir, 'state'), TMUX_WORKSPACE_SOCKET: SOCKET, TMUX_WORKSPACE_CONFIG: join(dir, 'none.toml') }
 delete env.TMUX
 delete env.TMUX_PANE
@@ -32,8 +34,16 @@ async function until(what: string, ok: () => boolean): Promise<void> {
 }
 
 before(() => {
+  mkdirSync(proj)
+  const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { env })
+  execFileSync('git', ['init', '-q', '-b', 'main', proj])
+  git('config', 'user.email', 't@t')
+  git('config', 'user.name', 't')
+  writeFileSync(join(proj, 'a.txt'), 'a\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'a')
   t('-f', '/dev/null', 'new-session', '-d', '-s', 'one', '-x', '120', '-y', '30', '-c', dir, 'sleep 600')
-  t('new-session', '-d', '-s', 'two', '-x', '120', '-y', '30', '-c', ROOT, 'sleep 600')
+  t('new-session', '-d', '-s', 'two', '-x', '120', '-y', '30', '-c', proj, 'sleep 600')
   t('new-window', '-d', '-t', 'two', 'sleep 600')
   a = t('display-message', '-p', '-t', 'one', '#{pane_id}').trim()
   b = t('display-message', '-p', '-t', 'two:0', '#{pane_id}').trim()
@@ -77,7 +87,7 @@ test('the list shows each agent, how it stands and where', async () => {
     screen = t('capture-pane', '-p', '-t', pane)
     return screen.includes('codex') && screen.includes('claude')
   })
-  assert.match(screen, /● codex +agents-status .*ждёт вас/)
+  assert.match(screen, /● codex +proj \(main\) .*ждёт вас/)
   assert.match(screen, /○ claude/)
   // The one waiting for you comes first.
   assert.ok(screen.indexOf('codex') < screen.indexOf('claude'), screen)
@@ -86,4 +96,20 @@ test('the list shows each agent, how it stands and where', async () => {
   assert.equal(t('display-message', '-p', '-t', b, '#{window_active}').trim(), '0')
   t('send-keys', '-t', pane, 'Enter')
   await until('went to codex', () => t('display-message', '-p', '-t', b, '#{window_active} #{pane_active}').trim() === '1 1')
+})
+
+test('n in the list asks for a branch and starts the picked agent there, in a worktree of its own', async () => {
+  // An agent run as its own command (`true`): it ends at once, so no real agent starts.
+  const c = t('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'two', '-c', proj, 'sleep 600').trim()
+  ws('attach', '--main', c, '--agent', 'true')
+  ws('event', 'turn.end', '--main', c)
+  const pane = t('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'one', '-e', `XDG_STATE_HOME=${env.XDG_STATE_HOME}`, join(ROOT, 'blocks', 'agents')).trim()
+  await until('drawn', () => t('capture-pane', '-p', '-t', pane).includes('true'))
+  // The two waiting come first, the longest waiting at the top: codex, then true.
+  t('send-keys', '-t', pane, 'j')
+  t('send-keys', '-t', pane, 'n')
+  await until('asks', () => t('capture-pane', '-p', '-t', pane).includes('ветка:'))
+  t('send-keys', '-t', pane, '-l', 'feat-n')
+  t('send-keys', '-t', pane, 'Enter')
+  await until('worktree made', () => existsSync(join(dir, 'proj.feat-n', 'a.txt')))
 })
