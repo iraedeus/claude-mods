@@ -17,10 +17,11 @@ import {
   LOG_LIMIT,
   sameStatus,
   selectedIndex,
+  signatureOf,
 } from '../hooks/load'
 import { buildFrame, labelFor } from '../hooks/view'
 import type { Details, Frame, Line, Model } from '../hooks/view'
-import { arg, run, sgr, signatureOf } from './common'
+import { arg, nodeFs, run, serial, sgr } from './common'
 
 const POLL_MS = 1500
 
@@ -47,7 +48,12 @@ function modelOf(s: Snapshot): Model {
   return model.model
 }
 
-async function reload(): Promise<void> {
+const reload = serial(async () => {
+  // Read before the load: a commit that lands while git runs changes the
+  // files after this, and the next poll loads again. Read after, it would be
+  // taken for what the load saw, and the graph would miss it.
+  const before = snap
+  const stamp = before === null ? '' : await signatureOf(before, nodeFs)
   const res = await loadSnapshot(run, cwd)
   if ('error' in res) {
     snap = null
@@ -55,11 +61,12 @@ async function reload(): Promise<void> {
   } else {
     snap = res.snap
     error = null
-    signature = signatureOf(res.snap)
-    if (selected === null) selected = res.snap.head.hash
+    signature = stamp
+    // The selection at HEAD follows it to a new commit; one picked elsewhere stays.
+    if (selected === null || selected === before?.head.hash) selected = res.snap.head.hash
   }
   draw()
-}
+})
 
 async function ensureDetails(hash: string): Promise<void> {
   const s = snap
@@ -305,23 +312,33 @@ process.on('SIGTERM', close)
 process.on('SIGHUP', close)
 
 let tick = 0
+let isPolling = false
 setInterval(() => {
+  if (isPolling) return
+  isPolling = true
+  void poll()
+    .catch(() => undefined)
+    .finally(() => {
+      isPolling = false
+    })
+}, POLL_MS)
+
+async function poll(): Promise<void> {
   const s = snap
   tick++
   if (s === null) {
-    if (tick % 2 === 0) void reload()
+    if (tick % 2 === 0) await reload()
     return
   }
-  if (signatureOf(s) !== signature) {
-    void reload()
+  if ((await signatureOf(s, nodeFs)) !== signature) {
+    await reload()
   } else if (tick % 2 === 0) {
-    void loadStatus(run, s.root).then(status => {
-      if (status === null || snap !== s || sameStatus(status, s.status)) return
-      snap = { ...s, status }
-      draw()
-    })
+    const status = await loadStatus(run, s.root)
+    if (status === null || snap !== s || sameStatus(status, s.status)) return
+    snap = { ...s, status }
+    draw()
   }
-}, POLL_MS)
+}
 
 draw()
 void reload()

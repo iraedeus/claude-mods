@@ -1,12 +1,11 @@
 // What the popup and the mini-map share: running git and tmux, drawing a
-// styled line as ANSI, and the mtime signature that says the repo changed.
+// styled line as ANSI, looking at the files for the repo's mtime signature,
+// and running a reload one at a time.
 
 import { execFile, execFileSync } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 
-import type { Snapshot } from '../hooks/graph'
-import { signaturePaths } from '../hooks/load'
-import type { Run } from '../hooks/load'
+import type { Run, StatFs } from '../hooks/load'
 import type { Line } from '../hooks/view'
 
 export function arg(name: string): string | undefined {
@@ -59,16 +58,48 @@ export function sgr(line: Line): string {
   return `${out}\x1b[0m`
 }
 
-export function signatureOf(s: Snapshot): string {
-  return signaturePaths(s)
-    .map(p => {
+/** `signatureOf`'s look at the files, through node. */
+export const nodeFs: StatFs = {
+  mtime: path => stat(path).then(
+    st => st.mtimeMs,
+    () => null,
+  ),
+  entries: async dir => {
+    const list = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    return Promise.all(
+      list.map(async e => ({
+        name: e.name,
+        isDir: e.isDirectory(),
+        mtimeMs: e.isDirectory() ? 0 : ((await stat(`${dir}/${e.name}`).catch(() => null))?.mtimeMs ?? 0),
+      })),
+    )
+  },
+}
+
+/**
+ * `job`, one run at a time: a call while it runs makes one more run after it,
+ * so the last call always sees what was there when it was made.
+ */
+export function serial(job: () => Promise<void>): () => Promise<void> {
+  let running: Promise<void> | null = null
+  let isPending = false
+  return async () => {
+    if (running !== null) {
+      isPending = true
+      return running
+    }
+    running = (async () => {
       try {
-        return String(statSync(p).mtimeMs)
-      } catch {
-        return '-'
+        do {
+          isPending = false
+          await job().catch(() => undefined)
+        } while (isPending)
+      } finally {
+        running = null
       }
-    })
-    .join('|')
+    })()
+    return running
+  }
 }
 
 /** Shell-quotes one word for tmux, which runs a pane's command through sh. */

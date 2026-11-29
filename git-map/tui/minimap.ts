@@ -9,10 +9,10 @@
 //                                                         it stays where it is put
 
 import type { Snapshot } from '../hooks/graph'
-import { buildModel, loadSnapshot, loadStatus, sameStatus } from '../hooks/load'
+import { buildModel, loadSnapshot, loadStatus, sameStatus, signatureOf } from '../hooks/load'
 import { buildMini } from '../hooks/view'
 import type { Frame, Line } from '../hooks/view'
-import { arg, nodeCommand, openPopup, run, sgr, signatureOf, tmux } from './common'
+import { arg, nodeCommand, nodeFs, openPopup, run, serial, sgr, tmux } from './common'
 
 const WIDTH = 44
 const HEIGHT = 9
@@ -114,17 +114,19 @@ function draw(): void {
   process.stdout.write(`\x1b[H${body.join('\r\n')}\x1b[J`)
 }
 
-async function reload(): Promise<void> {
+const reload = serial(async () => {
+  // Read before the load, so a commit during it is seen at the next poll.
+  const stamp = snap === null ? '' : await signatureOf(snap, nodeFs)
   const res = await loadSnapshot(run, cwd)
   if ('error' in res) {
     snap = null
     message = res.error
   } else {
     snap = res.snap
-    signature = signatureOf(res.snap)
+    signature = stamp
   }
   draw()
-}
+})
 
 /** Gives the keyboard back to Claude Code. */
 function release(): void {
@@ -171,6 +173,7 @@ process.stdin.on('data', onInput)
 process.stdout.on('resize', draw)
 
 let tick = 0
+let isPolling = false
 setInterval(() => {
   tick++
   // Claude Code's pane is gone: so is the map. The window changed size:
@@ -188,15 +191,22 @@ setInterval(() => {
     if (tick % 2 === 0) void reload()
     return
   }
-  if (signatureOf(s) !== signature) {
-    void reload()
-  } else if (tick % 2 === 0) {
-    void loadStatus(run, s.root).then(status => {
+  if (isPolling) return
+  isPolling = true
+  void (async () => {
+    if ((await signatureOf(s, nodeFs)) !== signature) {
+      await reload()
+    } else if (tick % 2 === 0) {
+      const status = await loadStatus(run, s.root)
       if (status === null || snap !== s || sameStatus(status, s.status)) return
       snap = { ...s, status }
       draw()
+    }
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      isPolling = false
     })
-  }
 }, POLL_MS)
 
 draw()

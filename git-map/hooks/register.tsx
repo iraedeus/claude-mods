@@ -12,9 +12,9 @@ import {
   LOG_LIMIT,
   sameStatus,
   selectedIndex,
-  signaturePaths,
+  signatureOf,
 } from './load'
-import type { Run } from './load'
+import type { Run, StatFs } from './load'
 import { buildFrame, labelFor, terminalColor } from './view'
 import type { Details, Frame, Model } from './view'
 
@@ -79,6 +79,9 @@ async function load($: $T): Promise<void> {
     do {
       isPending = false
       try {
+        // Read before the load: a commit that lands while git runs is then
+        // seen by the next poll, not taken for what this load saw.
+        const stamp = await signature($)
         const res = await loadSnapshot(runner($), await $.session.cwd())
         if ('error' in res) {
           snap = null
@@ -86,7 +89,7 @@ async function load($: $T): Promise<void> {
         } else {
           snap = res.snap
           loadError = null
-          lastSignature = await signature($)
+          lastSignature = stamp
         }
       } catch (err) {
         loadError = err instanceof Error ? err.message : String(err)
@@ -107,18 +110,22 @@ async function refreshStatus($: $T): Promise<void> {
   await bump($)
 }
 
+function statFs($: $T): StatFs {
+  return {
+    mtime: path => $.fs.stat(path).then(
+      st => st.mtimeMs,
+      () => null,
+    ),
+    entries: dir => $.fs.list(dir).then(
+      list => list.map(e => ({ name: e.name, isDir: e.kind === 'dir', mtimeMs: e.mtimeMs })),
+      () => [],
+    ),
+  }
+}
+
 async function signature($: $T): Promise<string> {
   const s = snap
-  if (s === null) return ''
-  const times = await Promise.all(
-    signaturePaths(s).map(p =>
-      $.fs.stat(p).then(
-        st => String(st.mtimeMs),
-        () => '-',
-      ),
-    ),
-  )
-  return times.join('|')
+  return s === null ? '' : signatureOf(s, statFs($))
 }
 
 async function poll($: $T): Promise<void> {
