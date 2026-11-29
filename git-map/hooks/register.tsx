@@ -14,7 +14,7 @@ import {
   selectedIndex,
   signatureOf,
 } from './load'
-import type { Run, StatFs } from './load'
+import type { ReadText, Run, StatFs } from './load'
 import { buildFrame, labelFor, terminalColor } from './view'
 import type { Details, Frame, Model } from './view'
 
@@ -57,6 +57,13 @@ function runner($: $T): Run {
   }
 }
 
+function reader($: $T): ReadText {
+  return path => $.fs.read(path).then(
+    text => text,
+    () => null,
+  )
+}
+
 async function bump($: $T) {
   await update($, rev, n => (n ?? 0) + 1)
 }
@@ -82,7 +89,7 @@ async function load($: $T): Promise<void> {
         // Read before the load: a commit that lands while git runs is then
         // seen by the next poll, not taken for what this load saw.
         const stamp = await signature($)
-        const res = await loadSnapshot(runner($), await $.session.cwd())
+        const res = await loadSnapshot(runner($), reader($), await $.session.cwd())
         if ('error' in res) {
           snap = null
           loadError = res.error

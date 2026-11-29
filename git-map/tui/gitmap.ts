@@ -21,7 +21,7 @@ import {
 } from '../hooks/load'
 import { buildFrame, labelFor } from '../hooks/view'
 import type { Details, Frame, Line, Model } from '../hooks/view'
-import { arg, nodeFs, run, serial, sgr } from './common'
+import { arg, nodeFs, readText, run, serial, sgr } from './common'
 
 const POLL_MS = 1500
 
@@ -54,7 +54,7 @@ const reload = serial(async () => {
   // taken for what the load saw, and the graph would miss it.
   const before = snap
   const stamp = before === null ? '' : await signatureOf(before, nodeFs)
-  const res = await loadSnapshot(run, cwd)
+  const res = await loadSnapshot(run, readText, cwd)
   if ('error' in res) {
     snap = null
     error = res.error

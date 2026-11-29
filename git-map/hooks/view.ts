@@ -2,7 +2,7 @@
 // help and footer, as lines of styled spans sized to the window exactly.
 
 import { HEAD_NODE, isDirty, NODE, windowStart } from './graph'
-import type { GraphLine, Node, Ref, Snapshot, Zoom } from './graph'
+import type { GraphLine, Node, Operation, Ref, Snapshot, Zoom } from './graph'
 
 /** A run of text with one style; short keys keep `Client` props small. */
 export type Span = { t: string; c?: string; b?: 1; d?: 1; i?: 1 }
@@ -284,13 +284,48 @@ function commitLine(
   return fit([...graph, ...body, ...badges], input.columns)
 }
 
+const OPERATION: Record<Operation['kind'], string> = {
+  rebase: 'REBASE',
+  am: 'AM',
+  merge: 'MERGE',
+  'cherry-pick': 'CHERRY-PICK',
+  revert: 'REVERT',
+  bisect: 'BISECT',
+}
+
+/**
+ * `REBASE 3/7 ✗2 conflicts`: a command stopped half-way and the paths it left
+ * unmerged; empty while neither. `isShort` drops the word after the count.
+ */
+export function alertSpans(s: Snapshot, isShort: boolean): Line {
+  const spans: Line = []
+  const op = s.operation
+  if (op !== null) {
+    const step = op.step !== null && op.total !== null ? ` ${op.step}/${op.total}` : ''
+    spans.push({ t: `${OPERATION[op.kind]}${step}`, c: 'warning', b: 1 })
+  }
+  const n = s.status.conflicts
+  if (n > 0) {
+    if (spans.length > 0) spans.push({ t: ' ' })
+    spans.push({ t: isShort ? `✗${n}` : `✗${n} conflict${n === 1 ? '' : 's'}`, c: 'error', b: 1 })
+  }
+  return spans
+}
+
+/** The branch HEAD is on, or the one a rebase rewrites while HEAD is detached. */
+function branchName(s: Snapshot): string | null {
+  return s.head.branch ?? s.operation?.branch ?? null
+}
+
 function header(input: FrameInput): Line {
   const s = input.snap
   const left: Line = [
     { t: s.root.split('/').pop() ?? s.root, b: 1 },
     { t: '  ' },
-    { t: s.head.branch ?? 'detached HEAD', c: 'claude' },
+    { t: branchName(s) ?? 'detached HEAD', c: 'claude' },
   ]
+  const alert = alertSpans(s, false)
+  if (alert.length > 0) left.push({ t: '  ' }, ...alert)
   if (isDirty(s.status)) {
     if (s.status.staged > 0) left.push({ t: `  +${s.status.staged}`, c: 'success' })
     if (s.status.modified > 0) left.push({ t: `  ~${s.status.modified}`, c: 'warning' })
@@ -433,13 +468,22 @@ export function buildMini(input: MiniInput): Frame {
   const out: Line[] = []
   const hashes: (string | null)[] = []
 
-  const head: Line = [{ t: '⎇ ', c: 'claude' }, { t: s.head.branch ?? 'detached', c: 'claude', b: 1 }]
-  const counts: Line = []
-  if (s.status.staged > 0) counts.push({ t: ` +${s.status.staged}`, c: 'success' })
-  if (s.status.modified > 0) counts.push({ t: ` ~${s.status.modified}`, c: 'warning' })
-  if (s.status.untracked > 0) counts.push({ t: ` ?${s.status.untracked}`, d: 1 })
-  if (counts.length === 0) counts.push({ t: ' clean', d: 1 })
-  out.push(spread(head, counts, columns))
+  // A command stopped half-way takes the counts' place: it is what to see first.
+  const alert = alertSpans(s, true)
+  const right: Line = alert.length > 0 ? [{ t: ' ' }, ...alert] : []
+  if (alert.length === 0) {
+    if (s.status.staged > 0) right.push({ t: ` +${s.status.staged}`, c: 'success' })
+    if (s.status.modified > 0) right.push({ t: ` ~${s.status.modified}`, c: 'warning' })
+    if (s.status.untracked > 0) right.push({ t: ` ?${s.status.untracked}`, d: 1 })
+    if (right.length === 0) right.push({ t: ' clean', d: 1 })
+  }
+  // The branch name gives way, so the right part always shows.
+  const room = Math.max(1, columns - 2 - lineWidth(right) - 1)
+  const head: Line = [
+    { t: '⎇ ', c: 'claude' },
+    { t: cut(branchName(s) ?? 'detached', room), c: 'claude', b: 1 },
+  ]
+  out.push(spread(head, right, columns))
   hashes.push(null)
 
   const graphRows = Math.max(1, rows - 1)

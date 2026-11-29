@@ -3,9 +3,9 @@
 // and running a reload one at a time.
 
 import { execFile, execFileSync } from 'node:child_process'
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 
-import type { Run, StatFs } from '../hooks/load'
+import type { ReadText, Run, StatFs } from '../hooks/load'
 import type { Line } from '../hooks/view'
 
 export function arg(name: string): string | undefined {
@@ -20,6 +20,8 @@ export const run: Run = (args, dir) =>
       resolve({ exitCode: code, stdout: String(stdout), stderr: String(stderr) })
     })
   })
+
+export const readText: ReadText = path => readFile(path, 'utf8').catch(() => null)
 
 /** Runs a tmux command; its trimmed output, or null when it failed. */
 export function tmux(args: string[]): string | null {

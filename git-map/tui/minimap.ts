@@ -12,7 +12,7 @@ import type { Snapshot } from '../hooks/graph'
 import { buildModel, loadSnapshot, loadStatus, sameStatus, signatureOf } from '../hooks/load'
 import { buildMini } from '../hooks/view'
 import type { Frame, Line } from '../hooks/view'
-import { arg, nodeCommand, nodeFs, openPopup, run, serial, sgr, tmux } from './common'
+import { arg, nodeCommand, nodeFs, openPopup, readText, run, serial, sgr, tmux } from './common'
 
 const WIDTH = 44
 const HEIGHT = 9
@@ -117,7 +117,7 @@ function draw(): void {
 const reload = serial(async () => {
   // Read before the load, so a commit during it is seen at the next poll.
   const stamp = snap === null ? '' : await signatureOf(snap, nodeFs)
-  const res = await loadSnapshot(run, cwd)
+  const res = await loadSnapshot(run, readText, cwd)
   if ('error' in res) {
     snap = null
     message = res.error

@@ -12,7 +12,23 @@ export type Ref = {
   behind: number
 }
 
-export type Status = { staged: number; modified: number; untracked: number }
+export type Status = {
+  staged: number
+  modified: number
+  untracked: number
+  /** Unmerged paths: a merge, rebase, cherry-pick or stash pop that stopped on them. */
+  conflicts: number
+}
+
+/** A git command stopped half-way, waiting for `--continue` or `--abort`. */
+export type Operation = {
+  kind: 'rebase' | 'am' | 'merge' | 'cherry-pick' | 'revert' | 'bisect'
+  /** The step it is at and how many there are; null where git keeps no count. */
+  step: number | null
+  total: number | null
+  /** The branch a rebase rewrites (HEAD is detached meanwhile); null otherwise. */
+  branch: string | null
+}
 
 export type Snapshot = {
   root: string
@@ -22,6 +38,7 @@ export type Snapshot = {
   refs: Ref[]
   head: { hash: string | null; branch: string | null }
   status: Status
+  operation: Operation | null
   isTruncated: boolean
 }
 
@@ -73,14 +90,21 @@ export function parseRefs(stdout: string): Ref[] {
   return refs
 }
 
+/** The `XY` of an unmerged path in `status --porcelain`: both sides, or one deleted. */
+const UNMERGED = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'])
+
 export function parseStatus(stdout: string): Status {
-  const status: Status = { staged: 0, modified: 0, untracked: 0 }
+  const status: Status = { staged: 0, modified: 0, untracked: 0, conflicts: 0 }
   for (const line of stdout.split('\n')) {
     if (line.length < 2) continue
     const x = line[0]
     const y = line[1]
     if (x === '?' && y === '?') {
       status.untracked++
+      continue
+    }
+    if (UNMERGED.has(line.slice(0, 2))) {
+      status.conflicts++
       continue
     }
     if (x !== ' ') status.staged++
@@ -90,7 +114,7 @@ export function parseStatus(stdout: string): Status {
 }
 
 export function isDirty(status: Status): boolean {
-  return status.staged + status.modified + status.untracked > 0
+  return status.staged + status.modified + status.untracked + status.conflicts > 0
 }
 
 /**

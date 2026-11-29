@@ -104,7 +104,7 @@ Keys in the big window:
 | `q`, `Esc` | close |
 | mouse | click selects, click again for details, wheel scrolls |
 
-The graph shows local branches and `origin/*`. A badge's `↑2↓1` is how far the branch is ahead of / behind its upstream, and `*` after `HEAD`'s branch means uncommitted changes (counted as `+staged ~modified ?untracked` in the header). Both views reload right after git commands Claude runs and notice your own commits within a couple of seconds.
+The graph shows local branches and `origin/*`. A badge's `↑2↓1` is how far the branch is ahead of / behind its upstream, and `*` after `HEAD`'s branch means uncommitted changes (counted as `+staged ~modified ?untracked` in the header). A command stopped half-way shows next to the branch, with the unmerged paths: `REBASE 2/3 ✗1 conflict` (also `MERGE`, `CHERRY-PICK`, `REVERT`, `AM`, `BISECT`); in the mini-map it takes the counts' place until it ends. Both views reload right after git commands Claude runs and notice your own commits within a couple of seconds.
 
 ## With tmux-workspace
 
@@ -114,7 +114,7 @@ git-map is also a [tmux-workspace](https://github.com/iraedeus/tmux-workspace/bl
 
 A mod runs inside Claude Code with your permissions and is not sandboxed, so here is everything this one does. The source is plain, readable TypeScript in `hooks/` and `tui/`.
 
-- **git, read-only, in the session's folder:** `rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `show`, and `status` with `--no-optional-locks` so it never rewrites the index. While a view is open it also checks the modification times of a few files under `.git` every 1.5 seconds to notice your own commits.
+- **git, read-only, in the session's folder:** `rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `show`, and `status` with `--no-optional-locks` so it never rewrites the index. It reads the files git keeps under `.git` for a rebase, merge, cherry-pick, revert, `am` or bisect in progress (`rebase-merge/`, `rebase-apply/`, `MERGE_HEAD` and the like) to show which one stopped. While a view is open it also checks the modification times of a few files under `.git` every 1.5 seconds to notice your own commits.
 - **tmux, only when Claude Code runs inside tmux:** `display-popup` opens the big window; `new-pane` places the mini-map as a floating pane when a session starts (unless turned off with `/gitmap mini`), `set-option -p` tags it and `kill-pane` removes it when the session ends or the window is resized; `list-clients`, `list-panes`, `display-message` and `select-pane` find panes and hand the keyboard back to Claude Code. `send-keys` types `r` into the mini-map's own pane right after Claude runs a git command (so it reloads), and types the hash or branch name you picked with `i` / `b` into Claude Code's prompt.
 - **tmux-workspace, only when a workspace is bound on that tmux server** (it sets `@ws-cli`): `tmux-workspace plugin add <git-map's folder>` when a session starts, which records the folder in tmux-workspace's registry (`~/.local/state/tmux-workspace/plugins.json`), and `tmux-workspace event git.change` after Claude runs git.
 - **node:** runs the two TUI programs, `tui/gitmap.ts` (the big window) and `tui/minimap.ts` (the mini-map).

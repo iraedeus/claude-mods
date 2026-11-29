@@ -69,6 +69,16 @@ test('counts staged, modified and untracked files', async () => {
     staged: 2,
     modified: 2,
     untracked: 1,
+    conflicts: 0,
+  })
+})
+
+test('counts unmerged paths as conflicts, not as staged and modified', async () => {
+  expect(parseStatus('UU a\nAA b\nDU c\nM  d\n')).toEqual({
+    staged: 1,
+    modified: 0,
+    untracked: 0,
+    conflicts: 3,
   })
 })
 
