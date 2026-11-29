@@ -113,17 +113,53 @@ export async function loadDetails(run: Run, root: string, hash: string): Promise
   }
 }
 
+/** Where a repository keeps what the graph shows: the worktree's own folder and the shared one. */
+export type GitDirs = Pick<Snapshot, 'gitDir' | 'commonDir'>
+
 /** Files git rewrites on commit, checkout, reset, fetch and branch changes. */
-export function signaturePaths(s: Snapshot): string[] {
+export function signaturePaths(s: GitDirs): string[] {
   return [
     `${s.gitDir}/HEAD`,
     `${s.gitDir}/logs/HEAD`,
     `${s.gitDir}/index`,
     `${s.commonDir}/packed-refs`,
     `${s.commonDir}/FETCH_HEAD`,
-    `${s.commonDir}/refs/heads`,
-    `${s.commonDir}/refs/remotes/origin`,
+    // The reftable backend keeps every ref here; the folder changes with them.
+    `${s.commonDir}/reftable`,
   ]
+}
+
+/**
+ * The folders of the refs the graph shows, walked whole: a ref in a subfolder
+ * (`feat/x`, `origin/me/fix`) changes that subfolder and not these, and a
+ * commit in another worktree moves its branch's ref and nothing of this
+ * worktree's own.
+ */
+export function refFolders(s: GitDirs): string[] {
+  return [`${s.commonDir}/refs/heads`, `${s.commonDir}/refs/remotes/origin`]
+}
+
+/** What `signatureOf` reads; the popup and the mod each give their own. */
+export type StatFs = {
+  /** A path's mtime, or null when it is missing. */
+  mtime: (path: string) => Promise<number | null>
+  /** A folder's entries, each file with its mtime; empty when it is missing. */
+  entries: (dir: string) => Promise<{ name: string; isDir: boolean; mtimeMs: number }[]>
+}
+
+/** The mtimes that say the repository changed: equal while nothing did. */
+export async function signatureOf(s: GitDirs, fs: StatFs): Promise<string> {
+  const stamps = await Promise.all(signaturePaths(s).map(p => fs.mtime(p)))
+  const walk = async (dir: string): Promise<void> => {
+    stamps.push(await fs.mtime(dir))
+    const entries = [...(await fs.entries(dir))].sort((a, b) => (a.name < b.name ? -1 : 1))
+    for (const e of entries) {
+      if (e.isDir) await walk(`${dir}/${e.name}`)
+      else stamps.push(e.mtimeMs)
+    }
+  }
+  for (const dir of refFolders(s)) await walk(dir)
+  return stamps.map(t => (t === null ? '-' : String(t))).join('|')
 }
 
 export function buildModel(s: Snapshot, zoom: Zoom): Model {
