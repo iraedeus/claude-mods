@@ -22,7 +22,7 @@ test('lays the sketch out: a fork gets its own connector row', async () => {
   const nodes = visibleNodes(commits, 'all', new Set())
   const { lines, width } = layout(nodes, 'E')
 
-  expect(renderPlain(lines)).toEqual(['●', '○', '│ ○', '├─╯', '○', '○'])
+  expect(renderPlain(lines)).toEqual(['@', '○', '│ ○', '├─╯', '○', '○'])
   expect(width).toBe(3)
 })
 
@@ -33,7 +33,7 @@ test('compact zoom folds straight runs and counts them', async () => {
   expect(nodes.map(n => n.hash)).toEqual(['E', 'C', 'B', 'A'])
   expect(nodes[0]?.parents).toEqual(['B'])
   expect(nodes[0]?.hidden).toBe(1)
-  expect(renderPlain(layout(nodes, 'E').lines)).toEqual(['●', '│ ○', '├─╯', '○', '○'])
+  expect(renderPlain(layout(nodes, 'E').lines)).toEqual(['@', '│ ○', '├─╯', '○', '○'])
   expect(nearestVisible('D', commits, nodes)).toBe('B')
 })
 

@@ -38,7 +38,7 @@ export type GraphLine =
   | { kind: 'link'; glyphs: Glyph[] }
 
 export const NODE = '○'
-export const HEAD_NODE = '●'
+export const HEAD_NODE = '@'
 
 export function parseLog(stdout: string): Commit[] {
   const commits: Commit[] = []
