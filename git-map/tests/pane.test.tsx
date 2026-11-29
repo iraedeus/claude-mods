@@ -25,23 +25,26 @@ const PANE = {
 const GIT: Record<string, string> = {
   'rev-parse --path-format=absolute': '/work/demo\n/work/demo/.git\n/work/demo/.git\n',
   'rev-parse -q': 'E\n',
+  'symbolic-ref -q --short refs/remotes/origin/HEAD': 'origin/main\n',
   'symbolic-ref -q': 'feat-1\n',
+  'for-each-ref --format=%(refname:short)': 'feat-1\t3 0\nfeat-2\t2 1\nmain\t0 0\n',
   'for-each-ref': [
-    'E\trefs/heads/feat-1\t[ahead 2]',
-    'C\trefs/heads/feat-2\t',
-    'A\trefs/heads/main\t',
-    'A\trefs/remotes/origin/main\t',
+    'E\trefs/heads/feat-1\t[ahead 2]\torigin/feat-1\t',
+    'C\trefs/heads/feat-2\t\t\t',
+    'A\trefs/heads/main\t\torigin/main\t',
+    'A\trefs/remotes/origin/main\t\t\t',
+    'C\trefs/tags/v0.1\t\t\t',
   ].join('\n'),
   'status': ' M README.md\n',
   'log': [
-    'E\tD\tAdd pair evaluation',
-    'D\tB\tComponent table',
-    'C\tB\tSklearn partitioner',
-    'B\tA\tWire initializers',
-    'A\t\tInitial commit',
+    'E\tD\t1000\tada@x\tAdd pair evaluation',
+    'D\tB\t1000\tada@x\tComponent table',
+    'C\tB\t1000\tada@x\tSklearn partitioner',
+    'B\tA\t1000\tada@x\tWire initializers',
+    'A\t\t1000\tada@x\tInitial commit',
   ].join('\n'),
-  'show -s': 'E\x1fAda\x1f2026-11-27 17:00\x1f2 hours ago\x1fAdd pair evaluation\x1f\n',
-  'show --shortstat': ' 1 file changed, 3 insertions(+)\n',
+  'show -s': 'E\x1fD\x1fAda\x1f2026-11-27 17:00\x1f2 hours ago\x1fAdd pair evaluation\x1f\n',
+  'show --numstat': '3\t0\tsrc/eval.py\0',
 }
 
 function answer(argv: readonly string[]): string {
@@ -97,7 +100,7 @@ test('/gitmap opens the map in a pane and answers its keys', async ($, on) => {
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /Add pair evaluation.*\[feat-1\]\* ↑2/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Sklearn partitioner.*\[feat-2\]/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Sklearn partitioner.*\[feat-2\] main↓1 <v0.1>/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Initial commit.*\[main\]$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /├─╯/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /~1/ })).toBeDefined()
@@ -109,6 +112,19 @@ test('/gitmap opens the map in a pane and answers its keys', async ($, on) => {
 
   await ui.press({ key: 'key-o' })
   expect(await ui.find({ type: 'Text', text: /1 file  \+3 −0/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /\+3 −0  src\/eval\.py/ })).toBeDefined()
+
+  await ui.press({ key: 'key-f' })
+  await ui.press({ key: 'key-v' })
+  await ui.press({ key: 'key-j' })
+  await ui.press({ key: 'key-i' })
+  expect(fills).toEqual(['feat-1 ', 'src/eval.py ', 'D..E '])
+  expect(await ui.find({ type: 'Text', text: /mark E/ })).toBeDefined()
+  await ui.press({ key: 'key-x' })
+  expect(await ui.find({ type: 'Text', text: /mark E/ })).toBeUndefined()
+
+  await ui.press({ key: 'key-s' })
+  expect(await ui.find({ type: 'Input' })).toBeDefined()
 
   await ui.press({ key: 'key-z' })
   expect(await ui.find({ type: 'Text', text: /branches only/ })).toBeDefined()

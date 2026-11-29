@@ -55,9 +55,23 @@ export function sgr(line: Line): string {
     if (s.b === 1) codes.push('1')
     if (s.d === 1) codes.push('2')
     if (s.i === 1) codes.push('7')
+    if (s.u === 1) codes.push('4')
     out += `\x1b[${codes.join(';')}m${s.t}`
   }
   return `${out}\x1b[0m`
+}
+
+/** The tmux pane option where the mod keeps when Claude Code's session started. */
+export const SINCE_OPTION = '@gitmap-since'
+
+/**
+ * When the session started, in seconds: `--since`, else what the mod left on
+ * Claude Code's pane; null when neither says (no session's commits are marked).
+ */
+export function sessionSince(pane: string | undefined): number | null {
+  const given = arg('since') ?? (pane === undefined || pane === '' ? null : tmux(['show-options', '-pqv', '-t', pane, SINCE_OPTION]))
+  const n = Number(given)
+  return given !== null && given !== '' && Number.isFinite(n) ? n : null
 }
 
 /** `signatureOf`'s look at the files, through node. */
@@ -126,7 +140,7 @@ export function nodeCommand(script: string, args: string[]): string {
 }
 
 /** Opens the big window in a tmux popup over `pane`, optionally at a commit. */
-export function openPopup(pane: string, cwd: string, select?: string): void {
+export function openPopup(pane: string, cwd: string, select?: string, since?: number | null): void {
   const client = tmux([
     'list-clients',
     '-F',
@@ -135,7 +149,14 @@ export function openPopup(pane: string, cwd: string, select?: string): void {
     tmux(['display-message', '-p', '-t', pane, '#{session_id}']) ?? '',
   ])?.split('\n')[0]
   if (client === undefined || client === '') return
-  const args = ['--cwd', cwd, '--pane', pane, ...(select === undefined ? [] : ['--select', select])]
+  const args = [
+    '--cwd',
+    cwd,
+    '--pane',
+    pane,
+    ...(select === undefined ? [] : ['--select', select]),
+    ...(since === undefined || since === null ? [] : ['--since', String(since)]),
+  ]
   // display-popup waits for the popup to close: start it in the background.
   execFile('tmux', [
     'display-popup',

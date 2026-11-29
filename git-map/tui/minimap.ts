@@ -11,8 +11,8 @@
 import type { Snapshot } from '../hooks/graph'
 import { buildModel, loadSnapshot, loadStatus, sameStatus, signatureOf } from '../hooks/load'
 import { buildMini } from '../hooks/view'
-import type { Frame, Line } from '../hooks/view'
-import { arg, nodeCommand, nodeFs, openPopup, readText, run, serial, sgr, tmux } from './common'
+import type { Frame, Line, Model } from '../hooks/view'
+import { arg, nodeCommand, nodeFs, openPopup, readText, run, serial, sessionSince, sgr, tmux } from './common'
 
 const WIDTH = 44
 const HEIGHT = 9
@@ -35,11 +35,19 @@ function minimapsOf(target: string): string[] {
     .filter(id => id !== '')
 }
 
+/**
+ * The window's size, and whether a tmux workspace is bound (it sets the
+ * global `@ws-cli`): one tmux run, as the pane asks it every poll.
+ */
+function windowState(target: string): { size: [number, number]; isWorkspace: boolean } | null {
+  const out = tmux(['display-message', '-p', '-t', target, '#{window_width} #{window_height} #{@ws-cli}'])
+  if (out === null) return null
+  const [w = '0', h = '0', ...cli] = out.split(' ')
+  return { size: [Number(w), Number(h)], isWorkspace: cli.join(' ').trim() !== '' }
+}
+
 function windowSize(target: string): [number, number] | null {
-  const size = tmux(['display-message', '-p', '-t', target, '#{window_width} #{window_height}'])
-  if (size === null) return null
-  const [w = 0, h = 0] = size.split(' ').map(Number)
-  return [w, h]
+  return windowState(target)?.size ?? null
 }
 
 /** Places a fresh mini-map, then removes any older one (the caller's own included). */
@@ -96,7 +104,19 @@ let message = 'Loading…'
 let signature = ''
 let scroll = 0
 let frame: Frame | null = null
+let model: { snap: Snapshot; model: Model } | null = null
+/** Read again at each load until the mod has left it on the pane. */
+let since = sessionSince(pane)
 const startSize = isBlock ? null : windowSize(pane)
+
+/**
+ * The layout, made once per load: scrolling only moves the window over it, and
+ * a status-only refresh keeps the commits (the mini-map draws no `◌` row).
+ */
+function modelOf(s: Snapshot): Model {
+  if (model === null || model.snap.commits !== s.commits) model = { snap: s, model: buildModel(s, 'all') }
+  return model.model
+}
 
 function draw(): void {
   const columns = process.stdout.columns ?? WIDTH
@@ -107,7 +127,7 @@ function draw(): void {
     lines = [[{ t: message, d: 1 }]]
     frame = null
   } else {
-    frame = buildMini({ snap: s, model: buildModel(s, 'all'), columns: columns - 1, rows, scroll })
+    frame = buildMini({ snap: s, model: modelOf(s), columns: columns - 1, rows, scroll, since })
     lines = frame.lines
   }
   const body = lines.slice(0, rows).map(l => ` ${sgr(l)}\x1b[K`)
@@ -117,6 +137,7 @@ function draw(): void {
 const reload = serial(async () => {
   // Read before the load, so a commit during it is seen at the next poll.
   const stamp = snap === null ? '' : await signatureOf(snap, nodeFs)
+  if (since === null) since = sessionSince(pane)
   const res = await loadSnapshot(run, readText, cwd)
   if ('error' in res) {
     snap = null
@@ -149,7 +170,7 @@ function onInput(data: string): void {
         } else if (button === 0) {
           const hash = frame?.hashes[Number(mouse[3]) - 1] ?? undefined
           release()
-          openPopup(pane, cwd, hash ?? undefined)
+          openPopup(pane, cwd, hash ?? undefined, since)
         }
       }
       rest = rest.slice(mouse[0].length)
@@ -178,10 +199,11 @@ setInterval(() => {
   tick++
   // Claude Code's pane is gone: so is the map. The window changed size:
   // move to the new corner (place() ends this pane).
-  const size = windowSize(pane)
-  if (size === null) process.exit(0)
+  const state = windowState(pane)
+  if (state === null) process.exit(0)
+  const { size } = state
   // A tmux workspace was bound after the map opened: git-map is its block now.
-  if (!isBlock && (tmux(['show-options', '-gqv', '@ws-cli']) ?? '').trim() !== '') process.exit(0)
+  if (!isBlock && state.isWorkspace) process.exit(0)
   if (startSize !== null && (size[0] !== startSize[0] || size[1] !== startSize[1])) {
     place()
     return

@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { loadOperation, signatureOf } from '../hooks/load'
+import { loadOperation, parseNumstat, signatureOf, trunkOf } from '../hooks/load'
+import type { Ref } from '../hooks/graph'
 import type { ReadText, StatFs } from '../hooks/load'
 
 const dirs = { gitDir: '/r/.git/worktrees/wt', commonDir: '/r/.git' }
@@ -121,4 +122,32 @@ test('merge, cherry-pick, revert and bisect have no count', async () => {
       branch: null,
     })
   }
+})
+
+test('a new tag in a folder, and a stash, change the signature', async () => {
+  const tag = { ...BASE, '/r/.git/refs/tags/': 1, '/r/.git/refs/tags/rc/': 2, '/r/.git/refs/tags/rc/v1': 2 }
+  const withFolder = { ...BASE, '/r/.git/refs/tags/': 1, '/r/.git/refs/tags/rc/': 1 }
+  expect(await signatureOf(dirs, fakeFs(tag))).not.toBe(await signatureOf(dirs, fakeFs(withFolder)))
+  const stash = { ...BASE, '/r/.git/logs/refs/stash': 2 }
+  expect(await signatureOf(dirs, fakeFs(stash))).not.toBe(await signatureOf(dirs, fakeFs(BASE)))
+})
+
+test('reads numstat -z: counts, a binary file, a rename', async () => {
+  const out = '3\t1\thooks/view.ts\0-\t-\tdocs/zoom.png\0' + '0\t2\t\0old name.ts\0new name.ts\0'
+  expect(parseNumstat(out)).toEqual([
+    { path: 'hooks/view.ts', insertions: 3, deletions: 1, isBinary: false },
+    { path: 'docs/zoom.png', insertions: 0, deletions: 0, isBinary: true },
+    { path: 'new name.ts', insertions: 0, deletions: 2, isBinary: false },
+  ])
+  expect(parseNumstat('')).toEqual([])
+})
+
+test('the trunk: origin/HEAD\'s branch here, else its remote one, else main or master', async () => {
+  const ref = (name: string, kind: Ref['kind']): Ref =>
+    ({ name, kind, hash: 'a', upstream: null, ahead: 0, behind: 0, behindTrunk: 0 })
+  expect(trunkOf([ref('dev', 'local'), ref('origin/dev', 'remote')], 'origin/dev')).toBe('dev')
+  expect(trunkOf([ref('origin/dev', 'remote'), ref('main', 'local')], 'origin/dev')).toBe('origin/dev')
+  expect(trunkOf([ref('main', 'local')], '')).toBe('main')
+  expect(trunkOf([ref('master', 'local')], '')).toBe('master')
+  expect(trunkOf([ref('feat', 'local')], '')).toBeNull()
 })

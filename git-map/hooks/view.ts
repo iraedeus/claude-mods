@@ -1,23 +1,35 @@
 // Pure drawing of one frame: header, the window of graph lines, details,
 // help and footer, as lines of styled spans sized to the window exactly.
 
-import { HEAD_NODE, isDirty, NODE, windowStart } from './graph'
+import {
+  HEAD_NODE,
+  isDirty,
+  isNodeGlyph,
+  isSessionCommit,
+  NODE,
+  SESSION_NODE,
+  windowStart,
+  WORKTREE_NODE,
+} from './graph'
 import type { GraphLine, Node, Operation, Ref, Snapshot, Zoom } from './graph'
 
 /** A run of text with one style; short keys keep `Client` props small. */
-export type Span = { t: string; c?: string; b?: 1; d?: 1; i?: 1 }
+export type Span = { t: string; c?: string; b?: 1; d?: 1; i?: 1; u?: 1 }
 export type Line = Span[]
+
+/** One file a commit changed; a binary file has no line counts. */
+export type FileChange = { path: string; insertions: number; deletions: number; isBinary: boolean }
 
 export type Details = {
   hash: string
+  /** A merge's files are what it brought to its first parent. */
+  isMerge: boolean
   author: string
   date: string
   relative: string
   subject: string
   body: string
-  stat: string
-  /** From the shortstat; all 0 for a merge or an empty commit. */
-  files: number
+  files: FileChange[]
   insertions: number
   deletions: number
 }
@@ -32,6 +44,9 @@ export type Model = {
   lineOf: number[]
 }
 
+/** A search over the subjects and hashes; `isTyping` while its query is typed. */
+export type Search = { query: string; isTyping: boolean }
+
 export type FrameInput = {
   snap: Snapshot
   model: Model
@@ -44,6 +59,11 @@ export type FrameInput = {
   rows: number
   logLimit: number
   footer: 'keys' | 'none'
+  /** When the session started, seconds; its commits are drawn `●`. */
+  since: number | null
+  search: Search | null
+  /** The commit marked with `v`: `i` then types the range from it. */
+  mark: string | null
 }
 
 export type Frame = {
@@ -91,18 +111,29 @@ export const HELP: [string, string][] = [
   ['PgUp PgDn   u d', 'half a page'],
   ['g  Home', 'back to HEAD'],
   ['p', 'first parent'],
-  ['t  Tab', 'next branch'],
-  ['⏎  o', 'commit details'],
+  ['t  Tab', 'next branch or tag'],
+  ['⏎  o', 'commit details: files with +added −removed'],
+  ['D', 'the whole diff in your pager (tmux only)'],
   ['z', 'all commits ⇄ branches only'],
-  ['i', 'insert the hash into the prompt'],
+  ['/ s   n N', 'search subjects and hashes; next, previous match'],
+  ['v', 'mark a commit: i then types the range mark..selected'],
+  ['i', 'insert the hash (or the range) into the prompt'],
   ['b', 'insert the branch name into the prompt'],
+  ['f', 'insert the commit\'s files into the prompt'],
   ['r', 'refresh'],
-  ['q  Esc', 'close (/gitmap toggles)'],
+  ['Esc  x', 'drop the search and the mark (Esc then closes)'],
+  ['q', 'close (/gitmap toggles)'],
   ['?  h', 'this help'],
   ['mouse', 'click selects, click again for details, wheel scrolls'],
+  ['', ''],
+  ['@ ◌', 'HEAD; the uncommitted changes above it'],
+  ['●', 'committed (or rewritten) in this session, by you'],
+  ['⌂', 'checked out in another worktree'],
 ]
 
 const DETAILS_ROWS = 5
+/** The most files the details list; the rest are counted. */
+const MAX_FILES = 8
 
 export function width(s: string): number {
   return Array.from(s).length
@@ -144,18 +175,30 @@ function fit(line: Line, columns: number): Line {
   return out
 }
 
-function graphSpans(line: GraphLine, isSelected: boolean): Line {
+/**
+ * A commit's node: `@` for HEAD, `⌂` for another worktree's, `●` for the
+ * session's, else `○`; the first that holds wins, so a glyph never says two things.
+ */
+export function nodeGlyph(s: Snapshot, node: Node, since: number | null): string {
+  if (node.hash === s.head.hash) return HEAD_NODE
+  if (s.worktrees.some(w => w.head === node.hash)) return WORKTREE_NODE
+  if (isSessionCommit(node, since, s.email)) return SESSION_NODE
+  return NODE
+}
+
+function graphSpans(line: GraphLine, isSelected: boolean, node = NODE): Line {
   const spans: Line = []
   for (const g of line.glyphs) {
     const c = g.lane < 0 ? undefined : PALETTE[g.lane % PALETTE.length]
-    const isNode = g.ch === NODE || g.ch === HEAD_NODE
+    const isNode = isNodeGlyph(g.ch)
+    const ch = g.ch === NODE ? node : g.ch
     const last = spans[spans.length - 1]
     if (!isNode && last !== undefined && last.c === c && last.b === undefined) {
-      last.t += g.ch
+      last.t += ch
     } else {
-      const span: Span = { t: g.ch }
+      const span: Span = { t: ch }
       if (c !== undefined) span.c = c
-      if (isNode && (isSelected || g.ch === HEAD_NODE)) span.b = 1
+      if (isNode && (isSelected || ch === HEAD_NODE || ch === SESSION_NODE)) span.b = 1
       spans.push(span)
     }
   }
@@ -172,62 +215,88 @@ function nameSpans(name: string, max: number, color: string, isBold: boolean): L
   return [{ t: shown.slice(0, slash + 1), c: color, d: 1 }, tail]
 }
 
-type Badge = { ref: Ref | null; label: string; color: string; isBold: boolean; extra: string }
+type Badge = {
+  ref: Ref | null
+  label: string
+  color: string
+  isBold: boolean
+  extra: string
+  /** `[name]` for a branch, `<name>` for a tag. */
+  open: string
+  close: string
+}
 
-function badgesFor(s: Snapshot, hash: string): Badge[] {
+function badge(ref: Ref | null, label: string, color: string, over: Partial<Badge> = {}): Badge {
+  return { ref, label, color, isBold: false, extra: '', open: '[', close: ']', ...over }
+}
+
+/**
+ * The badges of one commit. The mini-map (`isShort`) has branches and HEAD
+ * only: tags, worktrees and the trunk's count are the window's.
+ */
+function badgesFor(s: Snapshot, hash: string, isShort: boolean): Badge[] {
   const here = s.refs.filter(r => r.hash === hash)
   const locals = here.filter(r => r.kind === 'local')
   const isHead = s.head.hash === hash
   const dirty = isHead && isDirty(s.status) ? '*' : ''
   const badges: Badge[] = []
   if (isHead && s.head.branch === null) {
-    badges.push({ ref: null, label: 'HEAD', color: 'claude', isBold: true, extra: dirty })
+    badges.push(badge(null, 'HEAD', 'claude', { isBold: true, extra: dirty }))
   }
   const ordered = [...locals].sort((a, b) =>
     a.name === s.head.branch ? -1 : b.name === s.head.branch ? 1 : a.name.localeCompare(b.name),
   )
   for (const r of ordered) {
     const isCurrent = isHead && r.name === s.head.branch
+    let extra = isCurrent ? dirty : ''
     const track = `${r.ahead > 0 ? `↑${r.ahead}` : ''}${r.behind > 0 ? `↓${r.behind}` : ''}`
-    badges.push({
-      ref: r,
-      label: r.name,
-      color: isCurrent ? 'claude' : 'success',
-      isBold: isCurrent,
-      extra: `${isCurrent ? dirty : ''}${track === '' ? '' : ` ${track}`}`,
-    })
+    if (track !== '') extra += ` ${track}`
+    if (!isShort) {
+      const tree = s.worktrees.find(w => w.branch === r.name)
+      if (tree !== undefined) extra += ` ${WORKTREE_NODE}${tree.name}`
+      if (r.behindTrunk > 0 && s.trunk !== null) extra += ` ${s.trunk}↓${r.behindTrunk}`
+    }
+    badges.push(badge(r, r.name, isCurrent ? 'claude' : 'success', { isBold: isCurrent, extra }))
+  }
+  if (!isShort) {
+    for (const w of s.worktrees) {
+      if (w.branch === null && w.head === hash) badges.push(badge(null, `${WORKTREE_NODE}${w.name}`, 'ide'))
+    }
   }
   for (const r of here) {
     if (r.kind !== 'remote') continue
-    if (locals.some(l => `origin/${l.name}` === r.name)) continue
-    badges.push({ ref: r, label: r.name, color: 'error', isBold: false, extra: '' })
+    // A branch's own upstream at the same commit says nothing new.
+    if (locals.some(l => l.upstream === r.name || `origin/${l.name}` === r.name)) continue
+    badges.push(badge(r, r.name, 'error'))
+  }
+  if (!isShort) {
+    for (const r of here) {
+      if (r.kind === 'tag') badges.push(badge(r, r.name, 'merged', { open: '<', close: '>' }))
+    }
   }
   return badges
 }
 
-/** `owner/name` → `name`, `origin/owner/name` → `origin/name`: room is short in the mini-map. */
+/** `owner/name` → `name`, `upstream/owner/name` → `upstream/name`: room is short in the mini-map. */
 function shortName(name: string, isRemote: boolean): string {
   const tail = name.slice(name.lastIndexOf('/') + 1)
-  return isRemote ? `origin/${tail}` : tail
+  return isRemote ? `${name.slice(0, name.indexOf('/'))}/${tail}` : tail
 }
 
 function badgeSpans(badges: readonly Badge[], budget: number, isShort = false): Line {
   if (badges.length === 0 || budget < 6) return []
+  const label = (b: Badge) => (isShort ? shortName(b.label, b.ref?.kind === 'remote') : b.label)
   const fixed = badges.reduce((sum, b) => sum + 3 + width(b.extra), 0)
-  const fullNames = badges.reduce(
-    (sum, b) => sum + width(isShort ? shortName(b.label, b.ref?.kind === 'remote') : b.label),
-    0,
-  )
+  const fullNames = badges.reduce((sum, b) => sum + width(label(b)), 0)
   const perName =
     fixed + fullNames <= budget
       ? Infinity
       : Math.max(4, Math.floor((budget - fixed) / badges.length))
   const spans: Line = []
   for (const b of badges) {
-    spans.push({ t: ' [', c: b.color, d: 1 })
-    const label = isShort ? shortName(b.label, b.ref?.kind === 'remote') : b.label
-    spans.push(...nameSpans(label, perName, b.color, b.isBold))
-    spans.push({ t: ']', c: b.color, d: 1 })
+    spans.push({ t: ` ${b.open}`, c: b.color, d: 1 })
+    spans.push(...nameSpans(label(b), perName, b.color, b.isBold))
+    spans.push({ t: b.close, c: b.color, d: 1 })
     if (b.extra !== '') spans.push({ t: b.extra, c: 'warning' })
   }
   return fit(spans, budget)
@@ -235,9 +304,10 @@ function badgeSpans(badges: readonly Badge[], budget: number, isShort = false): 
 
 /** `3 files  +914 −21  ■■■■■■■■■□`: the change size, green for added, red for removed. */
 export function statSpans(d: Details): Line {
-  if (d.files === 0) return [{ t: 'no file changes (merge or empty commit)', d: 1 }]
+  const n = d.files.length
+  if (n === 0) return [{ t: d.isMerge ? 'no changes to its first parent' : 'no file changes (empty commit)', d: 1 }]
   const spans: Line = [
-    { t: `${d.files} file${d.files === 1 ? '' : 's'}` },
+    { t: `${n} file${n === 1 ? '' : 's'}` },
     { t: '  ' },
     { t: `+${d.insertions}`, c: 'success', b: 1 },
     { t: ' ' },
@@ -251,7 +321,71 @@ export function statSpans(d: Details): Line {
     if (added > 0) spans.push({ t: '■'.repeat(added), c: 'success' })
     if (cells - added > 0) spans.push({ t: '■'.repeat(cells - added), c: 'error' })
   }
+  if (d.isMerge) spans.push({ t: '  against its first parent', d: 1 })
   return spans
+}
+
+/** `  +12  −3  hooks/view.ts`, the counts in columns as wide as the largest. */
+function fileLines(d: Details, max: number, columns: number): Line[] {
+  if (max <= 0 || d.files.length === 0) return []
+  const shown = d.files.length > max ? d.files.slice(0, max - 1) : d.files
+  const plus = Math.max(...shown.map(f => (f.isBinary ? 3 : width(`+${f.insertions}`))))
+  const minus = Math.max(...shown.map(f => (f.isBinary ? 0 : width(`−${f.deletions}`))))
+  const lines = shown.map(f => {
+    const counts: Line = f.isBinary
+      ? [{ t: 'bin'.padEnd(plus + 1 + minus), d: 1 }]
+      : [
+          { t: `+${f.insertions}`.padStart(plus), c: 'success' },
+          { t: ' ' },
+          { t: `−${f.deletions}`.padStart(minus), c: 'error' },
+        ]
+    return fit([{ t: '  ' }, ...counts, { t: '  ' }, { t: f.path }], columns)
+  })
+  const rest = d.files.length - shown.length
+  if (rest > 0) lines.push([{ t: `  … and ${rest} more file${rest === 1 ? '' : 's'}`, d: 1 }])
+  return lines
+}
+
+/** Whether a node matches a search: its subject holds the query, or its hash starts with it. */
+export function isMatch(node: Node, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (q === '') return false
+  return node.subject.toLowerCase().includes(q) || node.hash.toLowerCase().startsWith(q)
+}
+
+/**
+ * The next node matching `query`, from `from` on in `step`'s direction and
+ * around; `from` itself counts when `isFromIncluded`. Null when none matches.
+ */
+export function findMatch(
+  nodes: readonly Node[],
+  query: string,
+  from: number,
+  step: 1 | -1,
+  isFromIncluded = false,
+): number | null {
+  const n = nodes.length
+  for (let k = isFromIncluded ? 0 : 1; k <= n; k++) {
+    const i = (((from + step * k) % n) + n) % n
+    const node = nodes[i]
+    if (node !== undefined && isMatch(node, query)) return i
+  }
+  return null
+}
+
+/** `older..newer` of two commits, by their order in the log (newest first). */
+export function rangeText(s: Snapshot, a: string, b: string): string {
+  const order = (h: string) => {
+    const i = s.commits.findIndex(c => c.hash === h)
+    return i < 0 ? Infinity : i
+  }
+  const [newer, older] = order(a) <= order(b) ? [a, b] : [b, a]
+  return `${older.slice(0, 7)}..${newer.slice(0, 7)}`
+}
+
+/** The files of a commit as the prompt takes them: paths from the repository's root. */
+export function filesText(d: Details): string {
+  return d.files.map(f => (/\s/.test(f.path) ? `"${f.path}"` : f.path)).join(' ')
 }
 
 function commitLine(
@@ -260,28 +394,38 @@ function commitLine(
   node: Node,
   isSelected: boolean,
 ): Line {
-  const graph = graphSpans(line, isSelected)
+  const graph = graphSpans(line, isSelected, nodeGlyph(input.snap, node, input.since))
   const gw = lineWidth(graph)
   const hash = line.hash.slice(0, 7)
   const leftWidth = gw + 1 + width(hash) + 1
   const rest = Math.max(0, input.columns - leftWidth)
-  const badges = badgeSpans(badgesFor(input.snap, line.hash), Math.floor(rest * 0.55))
+  const badges = badgeSpans(badgesFor(input.snap, line.hash, false), Math.floor(rest * 0.55))
   const bw = lineWidth(badges)
   const hidden = node.hidden > 0 ? ` (+${node.hidden})` : ''
   const subjectRoom = Math.max(0, rest - bw - width(hidden) - 1)
   const subject = cut(node.subject, subjectRoom)
   const pad = Math.max(0, rest - width(subject) - width(hidden) - bw)
 
-  const body: Line = [
-    { t: ' ' },
-    { t: hash, c: 'warning', d: 1 },
-    { t: ' ' },
-    { t: subject },
-  ]
+  const isMarked = input.mark === line.hash
+  const hashSpan: Span = isMarked ? { t: hash, c: 'merged', b: 1, u: 1 } : { t: hash, c: 'warning', d: 1 }
+  const subjectSpan: Span = { t: subject }
+  if (input.search !== null && isMatch(node, input.search.query)) subjectSpan.u = 1
+  const body: Line = [{ t: ' ' }, hashSpan, { t: ' ' }, subjectSpan]
   if (hidden !== '') body.push({ t: hidden, d: 1 })
   body.push({ t: ' '.repeat(pad) })
   if (isSelected) for (const s of body) s.i = 1
   return fit([...graph, ...body, ...badges], input.columns)
+}
+
+/** The `◌` row above HEAD: what is not committed yet. */
+function workLine(input: FrameInput, line: GraphLine): Line {
+  const st = input.snap.status
+  const spans: Line = [...graphSpans(line, false), { t: ' ' }, { t: 'uncommitted', d: 1 }]
+  if (st.conflicts > 0) spans.push({ t: `  ✗${st.conflicts}`, c: 'error', b: 1 })
+  if (st.staged > 0) spans.push({ t: `  +${st.staged}`, c: 'success' })
+  if (st.modified > 0) spans.push({ t: `  ~${st.modified}`, c: 'warning' })
+  if (st.untracked > 0) spans.push({ t: `  ?${st.untracked}`, d: 1 })
+  return fit(spans, input.columns)
 }
 
 const OPERATION: Record<Operation['kind'], string> = {
@@ -317,6 +461,11 @@ function branchName(s: Snapshot): string | null {
   return s.head.branch ?? s.operation?.branch ?? null
 }
 
+/** How many commits are the session's, among those loaded. */
+export function sessionCount(s: Snapshot, since: number | null): number {
+  return since === null ? 0 : s.commits.filter(c => isSessionCommit(c, since, s.email)).length
+}
+
 function header(input: FrameInput): Line {
   const s = input.snap
   const left: Line = [
@@ -326,18 +475,37 @@ function header(input: FrameInput): Line {
   ]
   const alert = alertSpans(s, false)
   if (alert.length > 0) left.push({ t: '  ' }, ...alert)
-  if (isDirty(s.status)) {
-    if (s.status.staged > 0) left.push({ t: `  +${s.status.staged}`, c: 'success' })
-    if (s.status.modified > 0) left.push({ t: `  ~${s.status.modified}`, c: 'warning' })
-    if (s.status.untracked > 0) left.push({ t: `  ?${s.status.untracked}`, d: 1 })
+  if (s.status.staged > 0) left.push({ t: `  +${s.status.staged}`, c: 'success' })
+  if (s.status.modified > 0) left.push({ t: `  ~${s.status.modified}`, c: 'warning' })
+  if (s.status.untracked > 0) left.push({ t: `  ?${s.status.untracked}`, d: 1 })
+  if (s.stash > 0) left.push({ t: `  ≡${s.stash} stashed`, d: 1 })
+
+  const right: Line = []
+  const sep = () => {
+    if (right.length > 0) right.push({ t: ' · ', d: 1 })
   }
+  const search = input.search
+  if (search !== null && search.query.trim() !== '' && !search.isTyping) {
+    const count = input.model.nodes.filter(n => isMatch(n, search.query)).length
+    right.push({ t: `/${search.query}`, c: 'suggestion' }, { t: ` ${count} found`, d: 1 })
+  }
+  if (input.mark !== null) {
+    sep()
+    right.push({ t: `mark ${input.mark.slice(0, 7)}`, c: 'merged' })
+  }
+  const mine = sessionCount(s, input.since)
+  if (mine > 0) {
+    sep()
+    right.push({ t: `${SESSION_NODE}${mine} this session`, d: 1 })
+  }
+  sep()
   const zoom = input.zoom === 'all' ? 'all commits' : 'branches only'
   const count = s.isTruncated ? `last ${input.logLimit}` : `${input.model.nodes.length}`
-  const right: Line = [{ t: `${zoom} · ${count}`, d: 1 }]
+  right.push({ t: `${zoom} · ${count}`, d: 1 })
   return spread(left, right, input.columns)
 }
 
-function detailLines(input: FrameInput, hash: string): Line[] {
+function detailLines(input: FrameInput, hash: string, maxFiles: number): Line[] {
   const rule: Line = [{ t: '─'.repeat(input.columns), d: 1 }]
   const d = input.details
   if (d === undefined || d === 'loading') {
@@ -358,6 +526,7 @@ function detailLines(input: FrameInput, hash: string): Line[] {
   const body = d.body.split('\n').find(l => l.trim() !== '')
   if (body !== undefined) lines.push([{ t: cut(body.trim(), input.columns), d: 1 }])
   lines.push(fit(statSpans(d), input.columns))
+  lines.push(...fileLines(d, maxFiles, input.columns))
   return lines
 }
 
@@ -373,15 +542,33 @@ const FOOTER: Line = [
   { t: ' move  ', d: 1 },
   { t: '⏎', c: 'suggestion' },
   { t: ' details  ', d: 1 },
+  { t: '/', c: 'suggestion' },
+  { t: ' search  ', d: 1 },
   { t: 'z', c: 'suggestion' },
   { t: ' zoom  ', d: 1 },
-  { t: 'i/b', c: 'suggestion' },
+  { t: 'v', c: 'suggestion' },
+  { t: ' mark  ', d: 1 },
+  { t: 'i/b/f', c: 'suggestion' },
   { t: ' → prompt  ', d: 1 },
   { t: '?', c: 'suggestion' },
   { t: ' keys  ', d: 1 },
   { t: 'q', c: 'suggestion' },
   { t: ' close', d: 1 },
 ]
+
+/** The footer while a search is typed: the query and its keys. */
+function searchFooter(search: Search, count: number): Line {
+  return [
+    { t: '/', c: 'suggestion', b: 1 },
+    { t: search.query },
+    { t: '▏', c: 'suggestion' },
+    { t: `  ${count} found  `, d: 1 },
+    { t: '⏎', c: 'suggestion' },
+    { t: ' keep  ', d: 1 },
+    { t: 'Esc', c: 'suggestion' },
+    { t: ' drop', d: 1 },
+  ]
+}
 
 export function buildFrame(input: FrameInput): Frame {
   const { model, columns, rows } = input
@@ -398,7 +585,9 @@ export function buildFrame(input: FrameInput): Frame {
   const footerRows = input.footer === 'keys' ? 2 : 0
   const node = model.nodes[input.selected]
   const selHash = node?.hash ?? null
-  const details = input.isDetailsOpen && selHash !== null ? detailLines(input, selHash) : []
+  // The files get what the graph can spare: it keeps a third of the rows.
+  const maxFiles = Math.max(0, Math.min(MAX_FILES, rows - 2 - footerRows - DETAILS_ROWS - Math.ceil(rows / 3)))
+  const details = input.isDetailsOpen && selHash !== null ? detailLines(input, selHash, maxFiles) : []
   const detailRows = input.isDetailsOpen ? Math.max(details.length, DETAILS_ROWS) : 0
   const graphRows = Math.max(3, rows - 2 - footerRows - detailRows)
 
@@ -418,6 +607,10 @@ export function buildFrame(input: FrameInput): Frame {
         push(fit(graphSpans(line, false), columns))
         continue
       }
+      if (line.kind === 'work') {
+        push(workLine(input, line))
+        continue
+      }
       const i = model.index.get(line.hash) ?? -1
       const n = model.nodes[i]
       if (n === undefined) continue
@@ -433,7 +626,13 @@ export function buildFrame(input: FrameInput): Frame {
 
   if (input.footer === 'keys') {
     push([])
-    push(fit(FOOTER, columns))
+    const search = input.search
+    if (search !== null && search.isTyping) {
+      const count = model.nodes.filter(n => isMatch(n, search.query)).length
+      push(fit(searchFooter(search, count), columns))
+    } else {
+      push(fit(FOOTER, columns))
+    }
   }
 
   return { lines: out, hashes, graphRows }
@@ -446,6 +645,7 @@ export function labelFor(s: Snapshot, hash: string): string | null {
     current?.name ??
     here.find(r => r.kind === 'local')?.name ??
     here.find(r => r.kind === 'remote')?.name ??
+    here.find(r => r.kind === 'tag')?.name ??
     null
   )
 }
@@ -457,11 +657,14 @@ export type MiniInput = {
   rows: number
   /** lines scrolled from the window centred on HEAD; + is down */
   scroll: number
+  /** When the session started, seconds; its commits are drawn `●`. */
+  since: number | null
 }
 
 /**
  * The mini-map: a branch-and-status header, then the commits around HEAD as
- * graph, short hash and branch badges, no subjects.
+ * graph, short hash and branch badges, no subjects. What it adds to that is
+ * drawn in the node's glyph, never in more width or rows.
  */
 export function buildMini(input: MiniInput): Frame {
   const { snap: s, model, columns, rows } = input
@@ -495,19 +698,21 @@ export function buildMini(input: MiniInput): Frame {
     Math.min(maxStart, windowStart(headLine, model.lines.length, graphRows) + input.scroll),
   )
   for (const line of model.lines.slice(start, start + graphRows)) {
-    if (line.kind === 'link') {
+    if (line.kind !== 'commit') {
       out.push(fit(graphSpans(line, false), columns))
       hashes.push(null)
       continue
     }
     const isHead = line.hash === s.head.hash
-    const graph = graphSpans(line, isHead)
+    const node = model.nodes[model.index.get(line.hash) ?? -1]
+    const glyph = node === undefined ? NODE : nodeGlyph(s, node, input.since)
+    const graph = graphSpans(line, isHead, glyph)
     const hash: Span = isHead
       ? { t: line.hash.slice(0, 7), c: 'claude', b: 1 }
       : { t: line.hash.slice(0, 7), c: 'warning', d: 1 }
     const left: Line = [...graph, { t: ' ' }, hash]
     const room = columns - lineWidth(left)
-    const badges = badgeSpans(badgesFor(s, line.hash), room, true)
+    const badges = badgeSpans(badgesFor(s, line.hash, true), room, true)
     out.push(fit([...left, ...badges], columns))
     hashes.push(line.hash)
   }

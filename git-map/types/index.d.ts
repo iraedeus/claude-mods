@@ -4,6 +4,10 @@ export type GitMapView = {
   zoom: 'all' | 'compact'
   isDetailsOpen: boolean
   isHelpOpen: boolean
+  /** The search over subjects and hashes; null while none. */
+  search: { query: string; isTyping: boolean } | null
+  /** The commit marked with `v`, the start of the range `i` types. */
+  mark: string | null
 }
 
 /** Whether the fallback pane is up (the tmux popup keeps its own state). */

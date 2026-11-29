@@ -15,7 +15,7 @@ import {
   signatureOf,
 } from './load'
 import type { ReadText, Run, StatFs } from './load'
-import { buildFrame, labelFor, terminalColor } from './view'
+import { buildFrame, filesText, findMatch, labelFor, rangeText, terminalColor } from './view'
 import type { Details, Frame, Model } from './view'
 
 const PANE = 'git-map'
@@ -26,11 +26,17 @@ const PANE_COLUMNS = 120
 const PANE_ROWS = 40
 
 const rev = atom({ plugin: 'git-map', key: 'rev' } as const, 0)
-const view = atom(
-  { plugin: 'git-map', key: 'view' } as const,
-  { selected: null, zoom: 'all', isDetailsOpen: false, isHelpOpen: false } as GitMapView,
-  { shape: 'view-2' },
-)
+const EMPTY_VIEW: GitMapView = {
+  selected: null,
+  zoom: 'all',
+  isDetailsOpen: false,
+  isHelpOpen: false,
+  search: null,
+  mark: null,
+}
+const view = atom({ plugin: 'git-map', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-3' })
+/** The tmux pane option the TUIs read the session's start from. */
+const SINCE_OPTION = '@gitmap-since'
 const mode = atom({ plugin: 'git-map', key: 'mode' } as const, 'closed' as GitMapMode, {
   shape: 'mode-2',
 })
@@ -46,6 +52,10 @@ let isPolling = false
 let lastSignature = ''
 let modelCache: { snap: Snapshot; zoom: Zoom; model: Model } | null = null
 let lastFrame: Frame | null = null
+/** When this Claude Code started, in seconds: its commits are drawn `●`. */
+let since: number | null = null
+/** The node a search started from: typing selects the first match from there. */
+let searchFrom = 0
 const details = new Map<string, Details | 'loading' | 'error'>()
 
 type $T = EngineInterface
@@ -70,7 +80,7 @@ async function bump($: $T) {
 
 function modelOf(s: Snapshot, zoom: Zoom): Model {
   if (modelCache === null || modelCache.snap !== s || modelCache.zoom !== zoom) {
-    modelCache = { snap: s, zoom, model: buildModel(s, zoom) }
+    modelCache = { snap: s, zoom, model: buildModel(s, zoom, true) }
   }
   return modelCache.model
 }
@@ -165,17 +175,22 @@ function stopPolling() {
   poller = null
 }
 
-async function ensureDetails($: $T, hash: string): Promise<void> {
+async function ensureDetails($: $T, hash: string): Promise<Details | null> {
   const s = snap
-  if (s === null || details.has(hash)) return
+  const known = details.get(hash)
+  if (s === null || known === 'loading' || known === 'error') return null
+  if (known !== undefined) return known
   details.set(hash, 'loading')
   await bump($)
+  let got: Details | null = null
   try {
-    details.set(hash, await loadDetails(runner($), s.root, hash))
+    got = await loadDetails(runner($), s.root, hash)
+    details.set(hash, got)
   } catch {
     details.set(hash, 'error')
   }
   await bump($)
+  return got
 }
 
 async function frameFor($: $T, columns: number, rows: number): Promise<Frame> {
@@ -201,6 +216,9 @@ async function frameFor($: $T, columns: number, rows: number): Promise<Frame> {
     rows,
     logLimit: LOG_LIMIT,
     footer: 'none',
+    since,
+    search: v.search ?? null,
+    mark: v.mark ?? null,
   })
   lastFrame = frame
   return frame
@@ -216,8 +234,32 @@ async function close($: $T): Promise<void> {
   if (await isPaneUp($)) await $.ui.close({ id: PANE })
 }
 
+/** Types into the prompt and says whether it could. */
+async function fill($: $T, text: string): Promise<void> {
+  const filled = await $.prompt.fill({ text: `${text} `, mode: 'insert' })
+  $.ui.toast(filled.isFilled ? `Inserted "${text}" into the prompt` : 'Could not insert into the prompt')
+}
+
+/** The search's query as typed so far: the first match from where it started is selected. */
+async function typeSearch($: $T, query: string, isDone: boolean): Promise<void> {
+  const v = await read($, view)
+  const s = snap
+  let selected = v.selected
+  if (s !== null) {
+    const m = modelOf(s, v.zoom)
+    const hit = findMatch(m.nodes, query, searchFrom, 1, true)
+    if (hit !== null) selected = m.nodes[hit]?.hash ?? selected
+  }
+  const search = isDone && query.trim() === '' ? null : { query, isTyping: !isDone }
+  await update($, view, cur => ({ ...(cur ?? v), search, selected }))
+}
+
 async function act($: $T, action: string): Promise<void> {
   if (action === 'close') return close($)
+  if (action === 'clear') {
+    await update($, view, cur => ({ ...(cur ?? EMPTY_VIEW), search: null, mark: null }))
+    return
+  }
   if (action === 'refresh') {
     details.clear()
     return load($)
@@ -282,17 +324,37 @@ async function act($: $T, action: string): Promise<void> {
       if (isOpen && selHash !== null) await ensureDetails($, selHash)
       return
     }
-    case 'hash':
-    case 'name': {
-      if (selHash === null) return
-      const text =
-        action === 'name' ? (labelFor(s, selHash) ?? selHash.slice(0, 7)) : selHash.slice(0, 7)
-      const filled = await $.prompt.fill({ text: `${text} `, mode: 'insert' })
-      $.ui.toast(
-        filled.isFilled ? `Inserted "${text}" into the prompt` : 'Could not insert into the prompt',
-      )
+    case 'search':
+      searchFrom = sel
+      await update($, view, cur => ({ ...(cur ?? v), search: { query: '', isTyping: true }, isHelpOpen: false }))
+      return
+    case 'next':
+    case 'prev': {
+      if (v.search === null || v.search === undefined) return
+      const hit = findMatch(m.nodes, v.search.query, sel, action === 'next' ? 1 : -1)
+      return hit === null ? undefined : select(hit)
+    }
+    case 'mark': {
+      const mark = v.mark === selHash ? null : selHash
+      await update($, view, cur => ({ ...(cur ?? v), mark }))
       return
     }
+    case 'files': {
+      if (selHash === null) return
+      const d = await ensureDetails($, selHash)
+      if (d !== null && d.files.length > 0) await fill($, filesText(d))
+      return
+    }
+    case 'hash': {
+      if (selHash === null) return
+      const mark = v.mark ?? null
+      await fill($, mark !== null && mark !== selHash ? rangeText(s, mark, selHash) : selHash.slice(0, 7))
+      return
+    }
+    case 'name':
+      if (selHash === null) return
+      await fill($, labelFor(s, selHash) ?? selHash.slice(0, 7))
+      return
   }
 }
 
@@ -337,6 +399,7 @@ async function openPopup(
     cwd,
     '--pane',
     host.pane,
+    ...(since === null ? [] : ['--since', String(since)]),
   ]
     .map(shellQuote)
     .join(' ')
@@ -386,6 +449,29 @@ async function runTui($: $T, host: { node: string }, script: string, args: strin
     ],
     { timeoutMs: 15000 },
   )
+}
+
+/**
+ * When this Claude Code started: what its tmux pane keeps from before (a hot
+ * reload starts the module over), else now, left on the pane for the TUIs.
+ */
+async function startSession($: $T): Promise<void> {
+  const res = await $.process.run([
+    'sh',
+    '-c',
+    `[ -n "$TMUX_PANE" ] && tmux show-options -pqv -t "$TMUX_PANE" ${SINCE_OPTION} || true`,
+  ])
+  const kept = Number(res.stdout.trim())
+  if (res.stdout.trim() !== '' && Number.isFinite(kept)) {
+    since = kept
+    return
+  }
+  since ??= Math.floor((await $.clock.now()) / 1000)
+  await $.process.run([
+    'sh',
+    '-c',
+    `[ -n "$TMUX_PANE" ] && tmux set-option -p -t "$TMUX_PANE" ${SINCE_OPTION} ${since} || true`,
+  ])
 }
 
 async function isMiniOn($: $T): Promise<boolean> {
@@ -447,10 +533,12 @@ async function pokeMini($: $T): Promise<void> {
 async function openPane($: $T): Promise<void> {
   await load($)
   await update($, view, cur => ({
-    ...(cur ?? { zoom: 'all', isDetailsOpen: false }),
+    ...(cur ?? EMPTY_VIEW),
     selected: snap?.head.hash ?? null,
     isHelpOpen: false,
-  }) as GitMapView)
+    search: null,
+    mark: null,
+  }))
   const opened = await $.ui.open({
     id: PANE,
     title: 'git-map',
@@ -470,8 +558,13 @@ const PANE_KEYS: { hotkey: string; label: string; action: string }[] = [
   { hotkey: 'k', label: '↑', action: 'up' },
   { hotkey: 'o', label: 'details', action: 'details' },
   { hotkey: 'z', label: 'zoom', action: 'zoom' },
+  { hotkey: 's', label: 'search', action: 'search' },
+  { hotkey: 'n', label: 'next match', action: 'next' },
+  { hotkey: 'v', label: 'mark', action: 'mark' },
+  { hotkey: 'x', label: 'clear', action: 'clear' },
   { hotkey: 'i', label: 'hash→prompt', action: 'hash' },
   { hotkey: 'b', label: 'branch→prompt', action: 'name' },
+  { hotkey: 'f', label: 'files→prompt', action: 'files' },
   { hotkey: 'h', label: 'keys', action: 'help' },
   { hotkey: 'q', label: 'close', action: 'close' },
   { hotkey: 'd', label: '½↓', action: 'pgdn' },
@@ -491,6 +584,7 @@ export const register: Register = on => {
     })
     void joinWorkspace($).catch(() => undefined)
     void (async () => {
+      await startSession($).catch(() => undefined)
       // With a tmux workspace git-map is its block; else the mini-map.
       const host = await popupHost($)
       if (host !== null && (await isMiniOn($)) && (await workspaceCli($)) === null) await showMini($, host)
@@ -578,12 +672,18 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const columns = e.props.bodyColumns
+    const v = await read($, view)
+    const isTyping = v.search?.isTyping === true
     const keyRows = Math.ceil(
       PANE_KEYS.reduce((sum, k) => sum + k.label.length + 5, 0) / Math.max(20, columns),
     )
-    const frame = await frameFor($, columns, Math.max(6, e.props.scroll.bodyRows - keyRows - 1))
+    const frame = await frameFor(
+      $,
+      columns,
+      Math.max(6, e.props.scroll.bodyRows - keyRows - 1 - (isTyping ? 1 : 0)),
+    )
     return (
       <Box flexDirection="column">
         {frame.lines.map(line => (
@@ -596,12 +696,25 @@ export const register: Register = on => {
                     bold={s.b === 1}
                     dimColor={s.d === 1}
                     inverse={s.i === 1}
+                    underline={s.u === 1}
                   >
                     {s.t}
                   </Text>
                 ))}
           </Text>
         ))}
+        {isTyping ? (
+          <Input
+            key="search"
+            label="/"
+            placeholder="subject or hash"
+            value={v.search?.query ?? ''}
+            submitLabel="keep"
+            autoFocus
+            onInput={value => void typeSearch($, value, false)}
+            onSubmit={value => void typeSearch($, value, true)}
+          />
+        ) : null}
         <Box flexDirection="row" flexWrap="wrap" columnGap={2} marginTop={1}>
           {PANE_KEYS.map(k => (
             <Button
@@ -609,7 +722,7 @@ export const register: Register = on => {
               hotkey={k.hotkey}
               plain
               dimColor
-              {...(k.hotkey === 'o' ? { autoFocus: true as const } : {})}
+              {...(k.hotkey === 'o' && !isTyping ? { autoFocus: true as const } : {})}
               onPress={() => act($, k.action)}
             >
               {k.label}

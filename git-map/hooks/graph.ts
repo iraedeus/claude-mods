@@ -1,16 +1,33 @@
 // Pure graph logic: parsing git output, the compact (zoomed-out) view and
 // the lane layout. No `$` here, so tests can drive it directly.
 
-export type Commit = { hash: string; parents: string[]; subject: string }
+export type Commit = {
+  hash: string
+  parents: string[]
+  /** Committer time, seconds since the epoch: a rebase or an amend renews it. */
+  time: number
+  /** Committer email: whose commit it is, as `user.email` says it. */
+  committer: string
+  subject: string
+}
 
 export type Ref = {
+  /** `main`, `origin/main`, `v1.0` */
   name: string
-  kind: 'local' | 'remote'
+  kind: 'local' | 'remote' | 'tag'
+  /** The commit, a tag's peeled. */
   hash: string
+  /** A local branch's upstream (`origin/main`), else null. */
+  upstream: string | null
   /** Commits ahead of / behind its upstream; 0 when in sync or none. */
   ahead: number
   behind: number
+  /** Commits of the trunk this local branch lacks; 0 when none, or not known. */
+  behindTrunk: number
 }
+
+/** Another worktree of the repository: its folder's name and what it has checked out. */
+export type Worktree = { path: string; name: string; head: string | null; branch: string | null }
 
 export type Status = {
   staged: number
@@ -39,13 +56,28 @@ export type Snapshot = {
   head: { hash: string | null; branch: string | null }
   status: Status
   operation: Operation | null
+  /** Entries in the stash. */
+  stash: number
+  /** The other worktrees; this one is HEAD. */
+  worktrees: Worktree[]
+  /** The branch others are measured against (`main`), or null when none is found. */
+  trunk: string | null
+  /** `user.email`, whose commits count as the session's; null when unset. */
+  email: string | null
   isTruncated: boolean
 }
 
 export type Zoom = 'all' | 'compact'
 
 /** One visible commit, its parents rewritten to visible ones. */
-export type Node = { hash: string; parents: string[]; subject: string; hidden: number }
+export type Node = {
+  hash: string
+  parents: string[]
+  time: number
+  committer: string
+  subject: string
+  hidden: number
+}
 
 /** One character of the graph; `lane` picks its color, -1 for none. */
 export type Glyph = { ch: string; lane: number }
@@ -53,41 +85,102 @@ export type Glyph = { ch: string; lane: number }
 export type GraphLine =
   | { kind: 'commit'; hash: string; lane: number; glyphs: Glyph[] }
   | { kind: 'link'; glyphs: Glyph[] }
+  /** The uncommitted changes, drawn above HEAD as a commit still to come. */
+  | { kind: 'work'; glyphs: Glyph[] }
 
 export const NODE = '○'
 export const HEAD_NODE = '@'
+/** Checked out in another worktree. */
+export const WORKTREE_NODE = '⌂'
+/** Committed (or rewritten) since the session started. */
+export const SESSION_NODE = '●'
+export const WORK_NODE = '◌'
+const NODES = new Set([NODE, HEAD_NODE, WORKTREE_NODE, SESSION_NODE, WORK_NODE])
+
+export function isNodeGlyph(ch: string): boolean {
+  return NODES.has(ch)
+}
+
+/** `--format` of the log `parseLog` reads. */
+export const LOG_FORMAT = '%H%x09%P%x09%ct%x09%ce%x09%s'
 
 export function parseLog(stdout: string): Commit[] {
   const commits: Commit[] = []
   for (const line of stdout.split('\n')) {
     if (line === '') continue
-    const [hash = '', parents = '', ...rest] = line.split('\t')
+    const [hash = '', parents = '', time = '', committer = '', ...rest] = line.split('\t')
     if (hash === '') continue
     commits.push({
       hash,
       parents: parents === '' ? [] : parents.split(' '),
+      time: Number(time) || 0,
+      committer,
       subject: rest.join('\t'),
     })
   }
   return commits
 }
 
-/** `for-each-ref --format=%(objectname)%09%(refname)%09%(upstream:track)`. */
+/** `--format` of the refs `parseRefs` reads. */
+export const REF_FORMAT =
+  '%(objectname)%09%(refname)%09%(upstream:track)%09%(upstream:short)%09%(*objectname)'
+
 export function parseRefs(stdout: string): Ref[] {
   const refs: Ref[] = []
   for (const line of stdout.split('\n')) {
-    const [hash = '', full = '', track = ''] = line.split('\t')
-    if (hash === '' || full === '') continue
-    const ahead = Number(/ahead (\d+)/.exec(track)?.[1] ?? 0)
-    const behind = Number(/behind (\d+)/.exec(track)?.[1] ?? 0)
+    const [object = '', full = '', track = '', upstream = '', peeled = ''] = line.split('\t')
+    if (object === '' || full === '') continue
+    const ref = { hash: object, upstream: null, ahead: 0, behind: 0, behindTrunk: 0 }
     if (full.startsWith('refs/heads/')) {
-      refs.push({ name: full.slice('refs/heads/'.length), kind: 'local', hash, ahead, behind })
-    } else if (full.startsWith('refs/remotes/origin/')) {
+      refs.push({
+        ...ref,
+        name: full.slice('refs/heads/'.length),
+        kind: 'local',
+        upstream: upstream === '' ? null : upstream,
+        ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+        behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+      })
+    } else if (full.startsWith('refs/remotes/')) {
       const name = full.slice('refs/remotes/'.length)
-      if (name !== 'origin/HEAD') refs.push({ name, kind: 'remote', hash, ahead: 0, behind: 0 })
+      // `origin/HEAD` names the remote's default branch, not a branch of its own.
+      if (!name.endsWith('/HEAD')) refs.push({ ...ref, name, kind: 'remote' })
+    } else if (full.startsWith('refs/tags/')) {
+      // An annotated tag points at a tag object; `*objectname` is its commit.
+      refs.push({ ...ref, name: full.slice('refs/tags/'.length), kind: 'tag', hash: peeled || object })
     }
   }
   return refs
+}
+
+/** `for-each-ref --format=%(refname:short)%09%(ahead-behind:<trunk>) refs/heads`. */
+export function parseBehindTrunk(stdout: string): Map<string, number> {
+  const behind = new Map<string, number>()
+  for (const line of stdout.split('\n')) {
+    const [name = '', counts = ''] = line.split('\t')
+    const n = Number(counts.split(' ')[1])
+    if (name !== '' && Number.isInteger(n)) behind.set(name, n)
+  }
+  return behind
+}
+
+/** `worktree list --porcelain`, all but the one at `root`, and no bare repository. */
+export function parseWorktrees(stdout: string, root: string): Worktree[] {
+  const trees: Worktree[] = []
+  for (const block of stdout.split(/\n\n+/)) {
+    let path = ''
+    let head: string | null = null
+    let branch: string | null = null
+    let isBare = false
+    for (const line of block.split('\n')) {
+      if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
+      else if (line.startsWith('HEAD ')) head = line.slice('HEAD '.length)
+      else if (line.startsWith('branch refs/heads/')) branch = line.slice('branch refs/heads/'.length)
+      else if (line === 'bare') isBare = true
+    }
+    if (path === '' || path === root || isBare) continue
+    trees.push({ path, name: path.slice(path.lastIndexOf('/') + 1), head, branch })
+  }
+  return trees
 }
 
 /** The `XY` of an unmerged path in `status --porcelain`: both sides, or one deleted. */
@@ -113,6 +206,18 @@ export function parseStatus(stdout: string): Status {
   return status
 }
 
+/**
+ * Whether a commit is the session's: committed, or rewritten by a rebase or an
+ * amend, since `since` (seconds), by this repository's `user.email`.
+ */
+export function isSessionCommit(
+  c: { time: number; committer: string },
+  since: number | null,
+  email: string | null,
+): boolean {
+  return since !== null && c.time >= since && (email === null || c.committer === email)
+}
+
 export function isDirty(status: Status): boolean {
   return status.staged + status.modified + status.untracked + status.conflicts > 0
 }
@@ -132,6 +237,8 @@ export function visibleNodes(
     return commits.map(c => ({
       hash: c.hash,
       parents: c.parents.filter(p => byHash.has(p)),
+      time: c.time,
+      committer: c.committer,
       subject: c.subject,
       hidden: 0,
     }))
@@ -170,7 +277,7 @@ export function visibleNodes(
       if (i === 0) hidden = found.skipped
       if (!parents.includes(found.hash)) parents.push(found.hash)
     })
-    nodes.push({ hash: c.hash, parents, subject: c.subject, hidden })
+    nodes.push({ hash: c.hash, parents, time: c.time, committer: c.committer, subject: c.subject, hidden })
   }
   return nodes
 }
@@ -227,6 +334,16 @@ function linkRow(lanes: readonly (string | null)[], col: number, links: readonly
           ? isRight ? '╮' : '╭'
           : isRight ? '┤' : '├'
     cells[t] = { ch, lane: t }
+  }
+  // A corner another link of this row runs on past is a junction: `├─┴─╯`, not `├─╯─╯`.
+  for (const link of links) {
+    const side = Math.sign(link.lane - col)
+    const isPassed = links.some(
+      o => Math.sign(o.lane - col) === side && Math.abs(o.lane - col) > Math.abs(link.lane - col),
+    )
+    if (!isPassed) continue
+    const ch = link.kind === 'join' ? '┴' : link.kind === 'open' ? '┬' : '┼'
+    cells[link.lane] = { ch, lane: link.lane }
   }
   cells[col] = { ch: left && right ? '┼' : right ? '├' : '┤', lane: col }
   return toGlyphs(cells, gaps)
@@ -322,6 +439,18 @@ export function layout(
 
   const width = lines.reduce((max, l) => Math.max(max, l.glyphs.length), 0)
   return { lines, width }
+}
+
+/**
+ * `lines` with the uncommitted changes drawn just above HEAD's commit, in its
+ * lane: HEAD's row with its node as `◌`. Unchanged when HEAD is not drawn.
+ */
+export function withWorkLine(lines: readonly GraphLine[], headHash: string | null): GraphLine[] {
+  const at = lines.findIndex(l => l.kind === 'commit' && l.hash === headHash)
+  const head = lines[at]
+  if (head === undefined || head.kind !== 'commit') return [...lines]
+  const glyphs = head.glyphs.map(g => (isNodeGlyph(g.ch) ? { ch: WORK_NODE, lane: g.lane } : g))
+  return [...lines.slice(0, at), { kind: 'work', glyphs }, ...lines.slice(at)]
 }
 
 /** First line of the window of `size` lines that keeps `index` centred. */

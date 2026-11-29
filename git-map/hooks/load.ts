@@ -1,9 +1,23 @@
 // Reading a repository into a Snapshot, shared by the hooks module (through
 // `$.process.run`) and the popup TUI (through node's child_process).
 
-import { layout, nearestVisible, parseLog, parseRefs, parseStatus, visibleNodes } from './graph'
+import {
+  isDirty,
+  layout,
+  LOG_FORMAT,
+  nearestVisible,
+  parseBehindTrunk,
+  parseLog,
+  parseRefs,
+  parseStatus,
+  parseWorktrees,
+  REF_FORMAT,
+  visibleNodes,
+  withWorkLine,
+} from './graph'
+import type { Ref } from './graph'
 import type { Operation, Snapshot, Status, Zoom } from './graph'
-import type { Details, Model } from './view'
+import type { Details, FileChange, Model } from './view'
 
 export type RunResult = { exitCode: number; stdout: string; stderr: string }
 export type Run = (args: string[], cwd: string) => Promise<RunResult>
@@ -24,42 +38,42 @@ export async function loadSnapshot(
   if (where.exitCode !== 0) return { error: `No git repository here: ${cwd}` }
   const [root = cwd, gitDir = '', commonDir = gitDir] = where.stdout.trim().split('\n')
 
-  const [headRes, branchRes, refsRes, statusRes, operation] = await Promise.all([
-    run(['rev-parse', '-q', '--verify', 'HEAD'], root),
-    run(['symbolic-ref', '-q', '--short', 'HEAD'], root),
-    run(
-      [
-        'for-each-ref',
-        '--format=%(objectname)%09%(refname)%09%(upstream:track)',
-        'refs/heads',
-        'refs/remotes/origin',
-      ],
-      root,
-    ),
-    run(['--no-optional-locks', 'status', '--porcelain=v1'], root),
-    loadOperation(read, gitDir),
-  ])
+  const [headRes, branchRes, refsRes, statusRes, operation, defaultRes, treesRes, stashLog, emailRes] =
+    await Promise.all([
+      run(['rev-parse', '-q', '--verify', 'HEAD'], root),
+      run(['symbolic-ref', '-q', '--short', 'HEAD'], root),
+      run(['for-each-ref', `--format=${REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], root),
+      run(['--no-optional-locks', 'status', '--porcelain=v1'], root),
+      loadOperation(read, gitDir),
+      run(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], root),
+      run(['worktree', 'list', '--porcelain'], root),
+      read(`${commonDir}/logs/refs/stash`).catch(() => null),
+      run(['config', 'user.email'], root),
+    ])
   const headHash = headRes.exitCode === 0 ? headRes.stdout.trim() : null
   const branch = branchRes.exitCode === 0 ? branchRes.stdout.trim() : null
-  const refs = parseRefs(refsRes.stdout)
+  const worktrees = treesRes.exitCode === 0 ? parseWorktrees(treesRes.stdout, root) : []
+  const trunk = trunkOf(parseRefs(refsRes.stdout), defaultRes.exitCode === 0 ? defaultRes.stdout.trim() : '')
 
-  let commits: Snapshot['commits'] = []
-  if (headHash !== null || refs.length > 0) {
-    const logRes = await run(
-      [
-        'log',
-        '--topo-order',
-        `-n${LOG_LIMIT}`,
-        '--format=%H%x09%P%x09%s',
-        '--branches',
-        '--remotes=origin',
-        ...(headHash === null ? [] : ['HEAD']),
-      ],
-      root,
-    )
-    if (logRes.exitCode !== 0) return { error: logRes.stderr.trim() || 'git log failed' }
-    commits = parseLog(logRes.stdout)
-  }
+  // A detached worktree's commit is on no branch: the log asks for it by name.
+  const detached = worktrees.flatMap(w => (w.branch === null && w.head !== null ? [w.head] : []))
+  const tips = [...(headHash === null ? [] : ['HEAD']), ...detached]
+  const [logRes, trunkRes] = await Promise.all([
+    run(['log', '--topo-order', `-n${LOG_LIMIT}`, `--format=${LOG_FORMAT}`, '--branches', '--remotes', ...tips], root),
+    trunk === null
+      ? null
+      : run(['for-each-ref', `--format=%(refname:short)%09%(ahead-behind:${trunk})`, 'refs/heads'], root),
+  ])
+  // An empty repository has nothing to log yet: that is no error.
+  const isEmpty = headHash === null && refsRes.stdout.trim() === ''
+  if (logRes.exitCode !== 0 && !isEmpty) return { error: logRes.stderr.trim() || 'git log failed' }
+  const commits = logRes.exitCode === 0 ? parseLog(logRes.stdout) : []
+
+  // `ahead-behind` is git 2.41's: an older git leaves the counts at 0.
+  const behindTrunk = trunkRes?.exitCode === 0 ? parseBehindTrunk(trunkRes.stdout) : new Map<string, number>()
+  const refs = parseRefs(refsRes.stdout).map(r =>
+    r.kind === 'local' && r.name !== trunk ? { ...r, behindTrunk: behindTrunk.get(r.name) ?? 0 } : r,
+  )
 
   return {
     snap: {
@@ -71,9 +85,27 @@ export async function loadSnapshot(
       head: { hash: headHash, branch },
       status: parseStatus(statusRes.stdout),
       operation,
+      stash: stashLog === null ? 0 : stashLog.split('\n').filter(l => l !== '').length,
+      worktrees,
+      trunk,
+      email: emailRes.exitCode === 0 && emailRes.stdout.trim() !== '' ? emailRes.stdout.trim() : null,
       isTruncated: commits.length >= LOG_LIMIT,
     },
   }
+}
+
+/**
+ * The branch others are measured against: the local branch `origin/HEAD`
+ * names, else that remote branch, else a local `main` or `master`.
+ */
+export function trunkOf(refs: readonly Ref[], originHead: string): string | null {
+  const has = (name: string, kind: Ref['kind']) => refs.some(r => r.name === name && r.kind === kind)
+  const short = originHead.startsWith('origin/') ? originHead.slice('origin/'.length) : ''
+  if (short !== '' && has(short, 'local')) return short
+  if (originHead !== '' && has(originHead, 'remote')) return originHead
+  if (has('main', 'local')) return 'main'
+  if (has('master', 'local')) return 'master'
+  return null
 }
 
 export async function loadStatus(run: Run, root: string): Promise<Status | null> {
@@ -147,6 +179,33 @@ export async function loadOperation(read: ReadText, gitDir: string): Promise<Ope
   return null
 }
 
+/**
+ * `show --numstat -z`: `added\tremoved\tpath\0`, or for a rename
+ * `added\tremoved\t\0from\0to\0`; `-` for the counts of a binary file.
+ */
+export function parseNumstat(stdout: string): FileChange[] {
+  const tokens = stdout.split('\0')
+  const files: FileChange[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const token = (tokens[i] ?? '').replace(/^\n+/, '')
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(token)
+    if (m === null) continue
+    let path = m[3] ?? ''
+    if (path === '') {
+      path = tokens[i + 2] ?? ''
+      i += 2
+    }
+    const isBinary = m[1] === '-'
+    files.push({
+      path,
+      insertions: isBinary ? 0 : Number(m[1]),
+      deletions: isBinary ? 0 : Number(m[2]),
+      isBinary,
+    })
+  }
+  return files
+}
+
 export async function loadDetails(run: Run, root: string, hash: string): Promise<Details> {
   const [meta, stat] = await Promise.all([
     run(
@@ -154,29 +213,29 @@ export async function loadDetails(run: Run, root: string, hash: string): Promise
         'show',
         '-s',
         '--date=format:%Y-%m-%d %H:%M',
-        '--format=%H%x1f%an%x1f%ad%x1f%ar%x1f%s%x1f%b',
+        '--format=%H%x1f%P%x1f%an%x1f%ad%x1f%ar%x1f%s%x1f%b',
         hash,
       ],
       root,
     ),
-    run(['show', '--shortstat', '--format=', hash], root),
+    // A merge's change is what it brought to its first parent.
+    run(['show', '--numstat', '-z', '--format=', '--diff-merges=first-parent', hash], root),
   ])
   if (meta.exitCode !== 0) throw new Error(meta.stderr)
-  const [full = hash, author = '', date = '', relative = '', subject = '', body = ''] =
+  const [full = hash, parents = '', author = '', date = '', relative = '', subject = '', body = ''] =
     meta.stdout.replace(/\n+$/, '').split('\x1f')
-  const shortstat = stat.stdout.trim()
-  const count = (re: RegExp) => Number(re.exec(shortstat)?.[1] ?? 0)
+  const files = stat.exitCode === 0 ? parseNumstat(stat.stdout) : []
   return {
     hash: full,
+    isMerge: parents.trim().split(' ').length > 1,
     author,
     date,
     relative,
     subject,
     body: body.trim(),
-    stat: shortstat,
-    files: count(/(\d+) files? changed/),
-    insertions: count(/(\d+) insertions?\(\+\)/),
-    deletions: count(/(\d+) deletions?\(-\)/),
+    files,
+    insertions: files.reduce((sum, f) => sum + f.insertions, 0),
+    deletions: files.reduce((sum, f) => sum + f.deletions, 0),
   }
 }
 
@@ -198,6 +257,9 @@ export function signaturePaths(s: GitDirs): string[] {
     `${s.gitDir}/BISECT_START`,
     `${s.gitDir}/rebase-merge`,
     `${s.gitDir}/rebase-apply`,
+    // The stash, and worktrees added or removed.
+    `${s.commonDir}/logs/refs/stash`,
+    `${s.commonDir}/worktrees`,
     // The reftable backend keeps every ref here; the folder changes with them.
     `${s.commonDir}/reftable`,
   ]
@@ -205,12 +267,12 @@ export function signaturePaths(s: GitDirs): string[] {
 
 /**
  * The folders of the refs the graph shows, walked whole: a ref in a subfolder
- * (`feat/x`, `origin/me/fix`) changes that subfolder and not these, and a
+ * (`feat/x`, `origin/me/fix`, `v1/rc`) changes that subfolder and not these, and a
  * commit in another worktree moves its branch's ref and nothing of this
  * worktree's own.
  */
 export function refFolders(s: GitDirs): string[] {
-  return [`${s.commonDir}/refs/heads`, `${s.commonDir}/refs/remotes/origin`]
+  return [`${s.commonDir}/refs/heads`, `${s.commonDir}/refs/remotes`, `${s.commonDir}/refs/tags`]
 }
 
 /** What `signatureOf` reads; the popup and the mod each give their own. */
@@ -236,11 +298,18 @@ export async function signatureOf(s: GitDirs, fs: StatFs): Promise<string> {
   return stamps.map(t => (t === null ? '-' : String(t))).join('|')
 }
 
-export function buildModel(s: Snapshot, zoom: Zoom): Model {
+/**
+ * The nodes and lines to draw. `withWork` adds the uncommitted changes above
+ * HEAD while there are any: the window has room for that row, the mini-map not.
+ */
+export function buildModel(s: Snapshot, zoom: Zoom, withWork = false): Model {
   const keep = new Set(s.refs.map(r => r.hash))
   if (s.head.hash !== null) keep.add(s.head.hash)
+  for (const w of s.worktrees) if (w.head !== null) keep.add(w.head)
   const nodes = visibleNodes(s.commits, zoom, keep)
-  const { lines, width } = layout(nodes, s.head.hash)
+  const laid = layout(nodes, s.head.hash)
+  const lines = withWork && isDirty(s.status) ? withWorkLine(laid.lines, s.head.hash) : laid.lines
+  const width = laid.width
   const index = new Map(nodes.map((n, i) => [n.hash, i]))
   const lineOf: number[] = []
   lines.forEach((line, i) => {

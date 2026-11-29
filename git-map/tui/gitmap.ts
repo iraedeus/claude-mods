@@ -5,7 +5,7 @@
 //   node --experimental-strip-types --import ./loader.mjs gitmap.ts \
 //     --cwd <repo> [--pane <tmux pane id>]
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 
 import { nearestVisible } from '../hooks/graph'
 import type { Snapshot, Zoom } from '../hooks/graph'
@@ -19,9 +19,9 @@ import {
   selectedIndex,
   signatureOf,
 } from '../hooks/load'
-import { buildFrame, labelFor } from '../hooks/view'
-import type { Details, Frame, Line, Model } from '../hooks/view'
-import { arg, nodeFs, readText, run, serial, sgr } from './common'
+import { buildFrame, filesText, findMatch, labelFor, rangeText } from '../hooks/view'
+import type { Details, Frame, Line, Model, Search } from '../hooks/view'
+import { arg, nodeFs, readText, run, serial, sessionSince, sgr } from './common'
 
 const POLL_MS = 1500
 
@@ -36,6 +36,11 @@ let zoom: Zoom = 'all'
 let selected: string | null = arg('select') ?? null
 let isDetailsOpen = false
 let isHelpOpen = false
+let search: Search | null = null
+/** The node the search started from: typing finds the first match from there. */
+let searchFrom = 0
+let mark: string | null = null
+const since = sessionSince(pane)
 let signature = ''
 let frame: Frame | null = null
 let model: { snap: Snapshot; zoom: Zoom; model: Model } | null = null
@@ -43,7 +48,7 @@ const details = new Map<string, Details | 'loading' | 'error'>()
 
 function modelOf(s: Snapshot): Model {
   if (model === null || model.snap !== s || model.zoom !== zoom) {
-    model = { snap: s, zoom, model: buildModel(s, zoom) }
+    model = { snap: s, zoom, model: buildModel(s, zoom, true) }
   }
   return model.model
 }
@@ -68,17 +73,23 @@ const reload = serial(async () => {
   draw()
 })
 
-async function ensureDetails(hash: string): Promise<void> {
+async function ensureDetails(hash: string): Promise<Details | null> {
   const s = snap
-  if (s === null || details.has(hash)) return
+  const known = details.get(hash)
+  if (s === null) return null
+  if (known !== undefined && known !== 'loading') return known === 'error' ? null : known
+  if (known === 'loading') return null
   details.set(hash, 'loading')
   draw()
+  let got: Details | null = null
   try {
-    details.set(hash, await loadDetails(run, s.root, hash))
+    got = await loadDetails(run, s.root, hash)
+    details.set(hash, got)
   } catch {
     details.set(hash, 'error')
   }
   draw()
+  return got
 }
 
 // ---- drawing --------------------------------------------------------------
@@ -107,6 +118,9 @@ function draw(): void {
       rows,
       logLimit: LOG_LIMIT,
       footer: 'keys',
+      since,
+      search,
+      mark,
     })
     lines = frame.lines
   }
@@ -116,9 +130,30 @@ function draw(): void {
 
 // ---- actions --------------------------------------------------------------
 
+const ENTER = '\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[H\x1b[2J'
+const LEAVE = '\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l'
+
 function close(): never {
-  process.stdout.write('\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l')
+  process.stdout.write(LEAVE)
   process.exit(0)
+}
+
+/** Shows the commit whole in git's pager, as `git show` does in a terminal; back here on quit. */
+function showDiff(root: string, hash: string): void {
+  process.stdout.write(LEAVE)
+  process.stdin.setRawMode?.(false)
+  process.stdin.pause()
+  // git sets LESS=FRX when it is unset: F would quit at once on a short commit.
+  const env = { ...process.env, LESS: process.env.LESS ?? 'RX' }
+  spawnSync('git', ['show', '--stat', '--patch', '--diff-merges=first-parent', hash], {
+    cwd: root,
+    stdio: 'inherit',
+    env,
+  })
+  process.stdin.setRawMode?.(true)
+  process.stdin.resume()
+  process.stdout.write(ENTER)
+  draw()
 }
 
 function insert(text: string): void {
@@ -132,8 +167,34 @@ function insert(text: string): void {
   close()
 }
 
+/** A key typed into the search: the query grows or shrinks, and the first match is selected. */
+function typeSearch(ch: string): void {
+  if (search === null) return
+  if (ch === '\r' || ch === '\n') {
+    search = search.query.trim() === '' ? null : { ...search, isTyping: false }
+    draw()
+    return
+  }
+  const query = ch === '\x7f' || ch === '\b' ? search.query.slice(0, -1) : `${search.query}${ch}`
+  search = { query, isTyping: true }
+  const s = snap
+  if (s !== null) {
+    const m = modelOf(s)
+    const hit = findMatch(m.nodes, query, searchFrom, 1, true)
+    if (hit !== null) selected = m.nodes[hit]?.hash ?? selected
+  }
+  draw()
+}
+
 function act(action: string): void {
   if (action === 'close') close()
+  if (action === 'escape' || action === 'clear') {
+    if (action === 'escape' && search === null && mark === null) close()
+    search = null
+    mark = null
+    draw()
+    return
+  }
   if (action === 'refresh') {
     details.clear()
     void reload()
@@ -202,8 +263,34 @@ function act(action: string): void {
       if (isDetailsOpen && selHash !== null) void ensureDetails(selHash)
       return
     }
+    case 'search':
+      search = { query: '', isTyping: true }
+      searchFrom = sel
+      isHelpOpen = false
+      draw()
+      return
+    case 'next':
+    case 'prev': {
+      if (search === null) return
+      const hit = findMatch(m.nodes, search.query, sel, action === 'next' ? 1 : -1)
+      return hit === null ? undefined : select(hit)
+    }
+    case 'mark':
+      mark = mark === selHash ? null : selHash
+      draw()
+      return
+    case 'diff':
+      if (selHash !== null) showDiff(s.root, selHash)
+      return
+    case 'files':
+      if (selHash === null) return
+      void ensureDetails(selHash).then(d => {
+        if (d !== null && d.files.length > 0) insert(filesText(d))
+      })
+      return
     case 'hash':
-      if (selHash !== null) insert(selHash.slice(0, 7))
+      if (selHash === null) return
+      insert(mark !== null && mark !== selHash ? rangeText(s, mark, selHash) : selHash.slice(0, 7))
       return
     case 'name':
       if (selHash !== null) insert(labelFor(s, selHash) ?? selHash.slice(0, 7))
@@ -257,17 +344,32 @@ const KEYS: Record<string, string> = {
   '\n': 'details',
   o: 'details',
   z: 'zoom',
+  '/': 'search',
+  s: 'search',
+  n: 'next',
+  N: 'prev',
+  v: 'mark',
+  D: 'diff',
+  f: 'files',
   i: 'hash',
   b: 'name',
   r: 'refresh',
   q: 'close',
+  x: 'clear',
   '\x03': 'close',
   '?': 'help',
   h: 'help',
 }
 
 function onInput(data: string): void {
-  if (data === '\x1b') return act('close')
+  if (data === '\x1b') {
+    if (search?.isTyping === true) {
+      search = null
+      draw()
+      return
+    }
+    return act('escape')
+  }
   let rest = data
   while (rest.length > 0) {
     const mouse = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(rest)
@@ -295,15 +397,20 @@ function onInput(data: string): void {
       continue
     }
     const ch = rest[0] ?? ''
+    rest = rest.slice(1)
+    // While a search is typed, text goes to it; arrows and the mouse still move.
+    if (search?.isTyping === true && (ch >= ' ' || ch === '\b' || ch === '\r' || ch === '\n')) {
+      typeSearch(ch)
+      continue
+    }
     const action = KEYS[ch]
     if (action !== undefined) act(action)
-    rest = rest.slice(1)
   }
 }
 
 // ---- main -----------------------------------------------------------------
 
-process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[H\x1b[2J')
+process.stdout.write(ENTER)
 process.stdin.setRawMode?.(true)
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', onInput)
