@@ -144,11 +144,16 @@ test('the float beside the prompt stays empty: the map is a pane', async ($, on)
   await beside.unmount()
 })
 
-test('with a tmux workspace bound, a git command tells it and no mini-map opens', async ($, on) => {
+/**
+ * Starts a session in tmux pane %7, with a workspace bound (`@ws-cli`) or
+ * not, and with `TMUX_WORKSPACE` set or not; answers every command run.
+ */
+async function startInTmux($: Parameters<TestBody>[0], on: Hook, ws: { isBound: boolean; isStarted: boolean }): Promise<string[][]> {
   const runs: string[][] = []
   const shell = (argv: readonly string[]): string => {
     const script = argv[2] ?? ''
-    if (script.includes('@ws-cli')) return '/ws/cli\n'
+    if (script.includes('@ws-cli')) return ws.isBound ? '/ws/cli\n' : '\n'
+    if (script.includes('TMUX_WORKSPACE')) return ws.isStarted ? '1\n' : ''
     if (script.includes('TMUX_PANE')) return '/tmp/tmux-1000/default,1,0\n%7\n/usr/bin/node\n/dev/pts/3\n'
     return ''
   }
@@ -171,8 +176,23 @@ test('with a tmux workspace bound, a git command tells it and no mini-map opens'
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   await new Promise(resolve => setTimeout(resolve, 50))
+  return runs
+}
+
+const opensMini = (runs: string[][]): boolean => runs.some(argv => argv.some(a => a.endsWith('minimap.ts')))
+
+test('with a tmux workspace bound, a git command tells it and no mini-map opens', async ($, on) => {
+  const runs = await startInTmux($, on, { isBound: true, isStarted: false })
   await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
 
   expect(runs).toContainEqual(['sh', '/ws/cli', 'event', 'git.change', '--main', '%7'])
-  expect(runs.some(argv => argv.some(a => a.endsWith('minimap.ts')))).toBe(false)
+  expect(opensMini(runs)).toBe(false)
+})
+
+test('in a session tmux-workspace started, no mini-map opens though the workspace is not bound yet', async ($, on) => {
+  expect(opensMini(await startInTmux($, on, { isBound: false, isStarted: true }))).toBe(false)
+})
+
+test('in tmux with no workspace, the mini-map opens', async ($, on) => {
+  expect(opensMini(await startInTmux($, on, { isBound: false, isStarted: false }))).toBe(true)
 })

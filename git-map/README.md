@@ -116,7 +116,7 @@ The nodes say what a commit is: `@` is `HEAD`, `⌂` is checked out in another w
 
 ## With tmux-workspace
 
-git-map is also a [tmux-workspace](https://github.com/iraedeus/tmux-workspace/blob/main/tmux-workspace/README.md) plugin: `workspace.toml` brings the `git-map` block (the window in a strip, the mini-map while it floats, key `g`). When a workspace is bound on Claude Code's tmux server, the mod adds the plugin to it at the start of each session (`tmux-workspace plugin add`, from the folder Claude Code keeps it in) and opens no mini-map of its own. Without Claude Code: `tmux-workspace plugin add <this folder>`.
+git-map is also a [tmux-workspace](https://github.com/iraedeus/tmux-workspace/blob/main/tmux-workspace/README.md) plugin: `workspace.toml` brings the `git-map` block (the window in a strip, the mini-map while it floats, key `g`). When a workspace is bound on Claude Code's tmux server, the mod adds the plugin to it at the start of each session (`tmux-workspace plugin add`, from the folder Claude Code keeps it in) and opens no mini-map of its own; nor does it in a session tmux-workspace started (`TMUX_WORKSPACE` is set), which binds the workspace a moment after the session starts. Without Claude Code: `tmux-workspace plugin add <this folder>`.
 
 ## What it runs
 

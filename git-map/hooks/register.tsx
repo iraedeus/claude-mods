@@ -497,6 +497,16 @@ async function workspaceCli($: $T): Promise<string | null> {
   return cli === '' ? null : cli
 }
 
+/**
+ * Whether git-map is the workspace's block here: a workspace is bound on
+ * Claude Code's tmux server, or tmux-workspace started this session
+ * (`TMUX_WORKSPACE`) and binds it a moment after. Either way, no mini-map.
+ */
+async function isInWorkspace($: $T): Promise<boolean> {
+  const res = await $.process.run(['sh', '-c', '[ -n "$TMUX_WORKSPACE" ] && echo 1 || true'])
+  return res.stdout.trim() !== '' || (await workspaceCli($)) !== null
+}
+
 /** How long a session that starts waits for the workspace to bind, in 0.5 s steps. */
 const JOIN_TRIES = 20
 
@@ -587,7 +597,7 @@ export const register: Register = on => {
       await startSession($).catch(() => undefined)
       // With a tmux workspace git-map is its block; else the mini-map.
       const host = await popupHost($)
-      if (host !== null && (await isMiniOn($)) && (await workspaceCli($)) === null) await showMini($, host)
+      if (host !== null && (await isMiniOn($)) && !(await isInWorkspace($))) await showMini($, host)
     })().catch(() => undefined)
     if ((await read($, mode)) === 'pane') {
       if (await isPaneUp($)) {
